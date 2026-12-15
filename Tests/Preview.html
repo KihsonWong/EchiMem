@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>随声记 · 离线问答试用</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #183a35; background: #f3f7f4; font: 16px/1.6 system-ui,sans-serif }
+  main { max-width: 570px; margin: auto; padding: min(6vh,48px) 18px }
+  header, nav, section, h2 { display: flex; align-items: center; gap: 10px }
+  h1 { font-size: 26px; margin: 0 } header img { width: 42px; border-radius: 13px }
+  small, time { font-size: 13px; color: #536e66 } header small { margin-left: auto }
+  form, article { background: white; padding: 20px; border-radius: 22px; margin-top: 19px }
+  nav { padding: 4px; background: #eaf4f0; border-radius: 32px }
+  button, textarea { font: inherit; border: none; color: inherit }
+  button { cursor: pointer; background: none; padding: 9px 14px; border-radius: 26px; color: #046457 }
+  nav button { flex: 1; font-weight: 600 } button[aria-pressed=true], #send { color: white; background: #076756 }
+  textarea { width: 100%; resize: vertical; min-height: 90px; margin-top: 15px; padding: 9px }
+  textarea:focus-visible, button:focus-visible { outline: 2px solid #239379; border-radius: 12px }
+  textarea::placeholder { color: #698079 }
+  section { justify-content: space-between } #send { min-width: 88px } #sample { font-size: 14px; padding-left: 4px }
+  h2 { margin: 24px 4px 10px; font-size: 17px; justify-content: space-between; overflow-wrap: anywhere }
+  h2 button { font-size: 14px; flex-shrink: 0 }
+  article { margin: 10px 0; padding: 12px 20px 18px; overflow-wrap: anywhere; white-space: pre-wrap }
+  time { display: block; margin-bottom: 6px }
+  footer { margin: 25px 5px; color: #526d64; font-size: 14px }
+  #status { padding: 0 4px; font-size: 15px; overflow-wrap: anywhere }
+</style>
+<main>
+  <header><img alt="" src="../EchoMemo/Assets.xcassets/AppIcon.appiconset/AppIcon.png"><h1>随声记</h1><small>离线文字试用</small></header>
+  <form>
+    <nav><button type="button" id="remember">记一件事</button><button type="button" id="ask">问一问</button></nav>
+    <textarea aria-label="输入内容" required></textarea>
+    <section><button id="sample" type="button">填入示例</button><button id="send">保存</button></section>
+  </form>
+  <h2><span id="title"></span><button id="all" hidden>看全部</button></h2>
+  <div id="status" role="status"></div><div id="results"></div>
+  <footer>这里可以试用 iPhone 版的关键词和日期检索。试用内容只在当前页面，刷新即清空。语音、Siri 和持久存储需在 App 中体验。</footer>
+</main>
+<script src="../EchoMemo/Recall.js"></script>
+<script>
+  const $ = key => document.getElementById(key);
+  const field = document.querySelector('textarea');
+  const notes = [], drafts = ['', ''];
+  let asking = 0;
+  function show(rows, question = '') {
+    $('title').textContent = question ? `相关记录 · ${rows.length}` : `最近记录 · ${rows.length}`;
+    $('all').hidden = !question;
+    $('status').textContent = question ? (rows.length ? `你问「${question}」` : '没有找到相关记录，试试换个关键词。') :
+      (notes.length ? '' : '先记一件事，再切到“问一问”试试。');
+    $('results').replaceChildren(...rows.map(item => {
+      const card = document.createElement('article'), time = document.createElement('time');
+      time.textContent = new Date(item.time).toLocaleString('zh-CN');
+      card.append(time, item.text);
+      return card;
+    }));
+  }
+  function select(mode) {
+    drafts[asking] = field.value;
+    asking = mode;
+    field.value = drafts[asking];
+    $('remember').setAttribute('aria-pressed', !asking);
+    $('ask').setAttribute('aria-pressed', !!asking);
+    $('send').textContent = asking ? '提问' : '保存';
+    field.placeholder = asking ? '我的护照放哪里了？' : '我把护照放在书柜第二层了。';
+    show(notes);
+  }
+  $('remember').onclick = () => select(0);
+  $('ask').onclick = () => select(1);
+  $('all').onclick = () => show(notes);
+  $('sample').onclick = () => { field.value = field.placeholder; field.focus(); };
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const text = field.value.trim();
+    if (!text) { field.focus(); return; }
+    if (asking) show(recall(text, notes, Date.now()).map(i => notes[i]), text);
+    else {
+      notes.unshift({text, time: Date.now()});
+      field.value = '';
+      show(notes);
+      $('status').textContent = '已记下。现在可以点“问一问”。';
+    }
+  };
+  select(0);
+</script>
+</html>

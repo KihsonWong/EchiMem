@@ -1,0 +1,379 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		09CF32B27A07C957D6BC3C07 /* Build EchoMemoApp.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 67BDF5213E2C6B44178AAD63;
+		};
+		384103190CF5443E17135DE1 /* Build MemoryBook.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 4A4BFED257ACA9FF68E79A34;
+		};
+		70FA6155B3DB9B3EBC37545A /* Build Voice.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AF5B965B3A2F5D341B3E15DE;
+		};
+		4C694332CD0D282277BD7EBC /* Build Shortcuts.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 2185830102EDA84AA443AF43;
+		};
+		92FB0A1073BF3A7090CFC761 /* Build Recall.js */ = {
+			isa = PBXBuildFile;
+			fileRef = A7DE093B6D9573B447E0ECA0;
+		};
+		1838B1D1E605CF0C99C76362 /* Build Assets.xcassets */ = {
+			isa = PBXBuildFile;
+			fileRef = 28AAD1477D5182D66D4B03B3;
+		};
+		8132D1118D7DF09EF660AF57 /* Build MemoryBookTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = A521C16EDA87124B3ABD6D27;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		EB215501B80C519533EBC4C4 /* App proxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F6F4DA8D93E88A08220E03B7;
+			proxyType = 1;
+			remoteGlobalIDString = CEAB4208916041E3076BAB48;
+			remoteInfo = "EchoMemo";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		67BDF5213E2C6B44178AAD63 /* EchoMemoApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "EchoMemoApp.swift";
+			sourceTree = "<group>";
+		};
+		4A4BFED257ACA9FF68E79A34 /* MemoryBook.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "MemoryBook.swift";
+			sourceTree = "<group>";
+		};
+		AF5B965B3A2F5D341B3E15DE /* Voice.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Voice.swift";
+			sourceTree = "<group>";
+		};
+		2185830102EDA84AA443AF43 /* Shortcuts.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Shortcuts.swift";
+			sourceTree = "<group>";
+		};
+		A7DE093B6D9573B447E0ECA0 /* Recall.js */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.javascript";
+			path = "Recall.js";
+			sourceTree = "<group>";
+		};
+		28AAD1477D5182D66D4B03B3 /* Assets.xcassets */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "folder.assetcatalog";
+			path = "Assets.xcassets";
+			sourceTree = "<group>";
+		};
+		A521C16EDA87124B3ABD6D27 /* MemoryBookTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "MemoryBookTests.swift";
+			sourceTree = "<group>";
+		};
+		EA16DB60BD32B306B0C7D1B0 /* EchoMemo.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.application";
+			includeInIndex = 0;
+			path = "EchoMemo.app";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+		769645BE500909217394AD16 /* EchoMemoTests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.cfbundle";
+			includeInIndex = 0;
+			path = "EchoMemoTests.xctest";
+			sourceTree = "BUILT_PRODUCTS_DIR";
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B25D45F746BCC49106E39C15 /* EchoMemo Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		828580368727626739D82E00 /* EchoMemoTests Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DC76E9F0C0006E8F919E0C51 /* root */ = {
+			isa = PBXGroup;
+			children = (BE43E6CB923D920F641C164C, C1A95D470A9CA62858A5C7B7, FE0A091FDBFB3E9C31B7A1BD, );
+			sourceTree = "<group>";
+		};
+		BE43E6CB923D920F641C164C /* App group */ = {
+			isa = PBXGroup;
+			children = (67BDF5213E2C6B44178AAD63, 4A4BFED257ACA9FF68E79A34, AF5B965B3A2F5D341B3E15DE, 2185830102EDA84AA443AF43, A7DE093B6D9573B447E0ECA0, 28AAD1477D5182D66D4B03B3, );
+			path = "EchoMemo";
+			sourceTree = "<group>";
+		};
+		C1A95D470A9CA62858A5C7B7 /* Test group */ = {
+			isa = PBXGroup;
+			children = (A521C16EDA87124B3ABD6D27, );
+			path = "Tests";
+			sourceTree = "<group>";
+		};
+		FE0A091FDBFB3E9C31B7A1BD /* Products */ = {
+			isa = PBXGroup;
+			children = (EA16DB60BD32B306B0C7D1B0, 769645BE500909217394AD16, );
+			name = "Products";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		CEAB4208916041E3076BAB48 /* EchoMemo */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DF599D5F47D61CD3ED8C6199;
+			buildPhases = (7F9458A919FEC231112FA216, B25D45F746BCC49106E39C15, 5F9E2CDFFCD514BE71187A41, );
+			buildRules = ();
+			dependencies = ();
+			name = "EchoMemo";
+			productName = "EchoMemo";
+			productReference = EA16DB60BD32B306B0C7D1B0;
+			productType = "com.apple.product-type.application";
+		};
+		4337AA4EDA12FE5545564695 /* EchoMemoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CBD8C99E563CB181D3C2B944;
+			buildPhases = (A2D1BDEBB3C667A255604B68, 828580368727626739D82E00, ECC618D7288CAFDA53EC59B4, );
+			buildRules = ();
+			dependencies = (F29B36A40C1B1F004A080B77, );
+			name = "EchoMemoTests";
+			productName = "EchoMemoTests";
+			productReference = 769645BE500909217394AD16;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F6F4DA8D93E88A08220E03B7 /* Project */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = "YES";
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					CEAB4208916041E3076BAB48 = {
+						CreatedOnToolsVersion = "16.0";
+					};
+					4337AA4EDA12FE5545564695 = {
+						CreatedOnToolsVersion = "16.0";
+						TestTargetID = CEAB4208916041E3076BAB48;
+					};
+				};
+			};
+			buildConfigurationList = AC0A3958DFB7CC988FCE6647;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", Base, );
+			mainGroup = DC76E9F0C0006E8F919E0C51;
+			productRefGroup = FE0A091FDBFB3E9C31B7A1BD;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (CEAB4208916041E3076BAB48, 4337AA4EDA12FE5545564695, );
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5F9E2CDFFCD514BE71187A41 /* EchoMemo Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (92FB0A1073BF3A7090CFC761, 1838B1D1E605CF0C99C76362, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ECC618D7288CAFDA53EC59B4 /* EchoMemoTests Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7F9458A919FEC231112FA216 /* EchoMemo Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (09CF32B27A07C957D6BC3C07, 384103190CF5443E17135DE1, 70FA6155B3DB9B3EBC37545A, 4C694332CD0D282277BD7EBC, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2D1BDEBB3C667A255604B68 /* EchoMemoTests Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (8132D1118D7DF09EF660AF57, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		F29B36A40C1B1F004A080B77 /* Host app */ = {
+			isa = PBXTargetDependency;
+			target = CEAB4208916041E3076BAB48;
+			targetProxy = EB215501B80C519533EBC4C4;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		40609A412964FFB79DAE9C3A /* Project Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				COPY_PHASE_STRIP = "NO";
+				DEBUG_INFORMATION_FORMAT = "dwarf";
+				ENABLE_TESTABILITY = "YES";
+				GCC_C_LANGUAGE_STANDARD = "gnu17";
+				IPHONEOS_DEPLOYMENT_TARGET = "17.0";
+				SDKROOT = "iphoneos";
+				SWIFT_VERSION = "5.0";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_COMPILATION_MODE = "incremental";
+				TARGETED_DEVICE_FAMILY = 1;
+				ONLY_ACTIVE_ARCH = "YES";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+			};
+			name = "Debug";
+		};
+		24B7DFA423B1C8A2130AE03E /* Project Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = "YES";
+				CLANG_ENABLE_OBJC_ARC = "YES";
+				COPY_PHASE_STRIP = "NO";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_TESTABILITY = "NO";
+				GCC_C_LANGUAGE_STANDARD = "gnu17";
+				IPHONEOS_DEPLOYMENT_TARGET = "17.0";
+				SDKROOT = "iphoneos";
+				SWIFT_VERSION = "5.0";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_COMPILATION_MODE = "wholemodule";
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = "Release";
+		};
+		FA72DEB5A5F7E5DC0D1F24A5 /* EchoMemo Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = "Automatic";
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.example.EchoMemo";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = "NO";
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = "1.0";
+				INFOPLIST_KEY_CFBundleDisplayName = "随声记";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点麦克风后，随声记会听取你说的记录或问题，不保存录音。";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "将普通话转成记录或问题。不支持本机识别时，音频可能发送给 Apple 处理。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
+				INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+			};
+			name = "Debug";
+		};
+		1B5343921291BB2A99ACC185 /* EchoMemo Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = "Automatic";
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.example.EchoMemo";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = "NO";
+				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
+				CURRENT_PROJECT_VERSION = 1;
+				MARKETING_VERSION = "1.0";
+				INFOPLIST_KEY_CFBundleDisplayName = "随声记";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点麦克风后，随声记会听取你说的记录或问题，不保存录音。";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "将普通话转成记录或问题。不支持本机识别时，音频可能发送给 Apple 处理。";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = "YES";
+				INFOPLIST_KEY_UILaunchScreen_Generation = "YES";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+			};
+			name = "Release";
+		};
+		1D7E3D80FC8A1FC7B4A94588 /* EchoMemoTests Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = "Automatic";
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.example.EchoMemoTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = "NO";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EchoMemo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EchoMemo";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+			};
+			name = "Debug";
+		};
+		915014D25C1C2BCAA59D54F4 /* EchoMemoTests Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = "Automatic";
+				GENERATE_INFOPLIST_FILE = "YES";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.example.EchoMemoTests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = "NO";
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EchoMemo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/EchoMemo";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+			};
+			name = "Release";
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AC0A3958DFB7CC988FCE6647 /* Project Config */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (40609A412964FFB79DAE9C3A, 24B7DFA423B1C8A2130AE03E, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = "Release";
+		};
+		DF599D5F47D61CD3ED8C6199 /* EchoMemo Config */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (FA72DEB5A5F7E5DC0D1F24A5, 1B5343921291BB2A99ACC185, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = "Release";
+		};
+		CBD8C99E563CB181D3C2B944 /* EchoMemoTests Config */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (1D7E3D80FC8A1FC7B4A94588, 915014D25C1C2BCAA59D54F4, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = "Release";
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = F6F4DA8D93E88A08220E03B7;
+}

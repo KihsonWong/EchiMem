@@ -1,0 +1,51 @@
+name: Build EchoMemo IPA
+
+'on':
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Only the initial push creates main. Later builds are manual to conserve minutes.
+    if: github.event_name == 'workflow_dispatch' || github.event.created == true
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test local recall
+        run: node Tests/recall.test.cjs
+      - name: Compile for iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project EchoMemo.xcodeproj -scheme EchoMemo \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            PRODUCT_BUNDLE_IDENTIFIER="io.github.echomemo.r${GITHUB_REPOSITORY_ID}" \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" build
+      - name: Package unsigned IPA for local signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos"
+          test -x EchoMemo.app/EchoMemo
+          test -s EchoMemo.app/Recall.js
+          plutil -lint EchoMemo.app/Info.plist
+          mkdir Payload
+          mv EchoMemo.app Payload/
+          ditto -c -k --keepParent --norsrc Payload "$GITHUB_WORKSPACE/EchoMemo-unsigned.ipa"
+          unzip -tq "$GITHUB_WORKSPACE/EchoMemo-unsigned.ipa"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: EchoMemo-unsigned
+          path: EchoMemo-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

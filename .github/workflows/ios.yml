@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   build:
-    # Only the initial push creates main. Later builds are manual to conserve minutes.
-    if: github.event_name == 'workflow_dispatch' || github.event.created == true
+    # Opt in per push with [build-ipa] on the tip commit, or run from the Actions tab.
+    if: github.event_name == 'workflow_dispatch' || github.event.created == true || contains(github.event.head_commit.message, '[build-ipa]')
     runs-on: macos-26
     timeout-minutes: 20
     steps:

@@ -36,7 +36,7 @@
 
 ## 没有 Mac 时，用 Windows 和 GitHub Actions 试装
 
-本项目已附带 `.github/workflows/ios.yml`。GitHub 云端的 macOS 机器负责编译，Windows 上的第三方工具 AltServer 负责为自己的 iPhone 签名和安装。首次推送创建 `main` 分支时自动编译，之后可手动运行。私有仓库使用 GitHub Actions 的账号额度，运行前可查看账户的 Billing 页面。
+本项目已附带 `.github/workflows/ios.yml`。GitHub 云端的 macOS 机器负责编译，Windows 上的第三方工具 AltServer 负责为自己的 iPhone 签名和安装。首次推送创建 `main` 分支时自动编译。以后可手动运行，或在推送至 `main` 的最后一条提交消息中加上 `[build-ipa]` 触发编译。私有仓库使用 GitHub Actions 的账号额度，运行前可查看账户的 Billing 页面。
 
 1. 如果已在本地配置好远端 `origin` 指向 `KihsonWong/EchiMem`，在项目根目录运行 `git push -u origin main`。如果远端已有提交导致推送被拒绝，请先检查远端历史，避免强制推送。仅上传 ZIP 文件无法启动工作流。
 2. 在仓库的 **Actions → Build EchoMemo IPA** 查看首次编译。之后如需重新编译，点击 **Run workflow**，选 `main` 后运行。看不到按钮时检查 `.github/workflows/ios.yml` 是否位于默认分支，以及仓库是否启用了 Actions。

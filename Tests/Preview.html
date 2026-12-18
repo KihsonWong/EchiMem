@@ -35,7 +35,7 @@
   </form>
   <h2><span id="title"></span><button id="all" hidden>看全部</button></h2>
   <div id="status" role="status"></div><div id="results"></div>
-  <footer>这里可以试用 iPhone 版的关键词和日期检索。试用内容只在当前页面，刷新即清空。语音、Siri 和持久存储需在 App 中体验。</footer>
+  <footer>这里可以试用 iPhone 版的同义词、词序和日期检索。试用内容只在当前页面，刷新即清空。语音、Siri、语义模型和持久存储需在 App 中体验。</footer>
 </main>
 <script src="../EchoMemo/Recall.js"></script>
 <script>
@@ -62,7 +62,7 @@
     $('remember').setAttribute('aria-pressed', !asking);
     $('ask').setAttribute('aria-pressed', !!asking);
     $('send').textContent = asking ? '提问' : '保存';
-    field.placeholder = asking ? '我的护照放哪里了？' : '我把护照放在书柜第二层了。';
+    field.placeholder = asking ? '我的充电宝搁哪儿了？' : '我把移动电源放在行李箱里了。';
     show(notes);
   }
   $('remember').onclick = () => select(0);

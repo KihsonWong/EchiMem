@@ -1,10 +1,15 @@
 import SwiftUI
+import AppIntents
 import UIKit
 import Combine
 import AVFoundation
 
 @main
 struct EchoMemoApp: App {
+    init() {
+        MemoShortcuts.updateAppShortcutParameters()
+    }
+
     var body: some Scene {
         WindowGroup {
             HomeView()
@@ -48,6 +53,7 @@ private struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var mode = Mode.remember
     @State private var answer: Answer?
+    @State private var searchTask: Task<Void, Never>?
     @State private var savedID: UUID?
     @State private var draft: Draft?
     @State private var pendingDeletion: Memory?
@@ -67,14 +73,25 @@ private struct HomeView: View {
                     Text(BookError.read.localizedDescription)
                     Button("重新读取") { book.reload() }
                 } else {
-                    recorder
+                    if let searchTask {
+                        HStack {
+                            ProgressView("正在查找相关记录…")
+                            Spacer()
+                            Button("取消") {
+                                searchTask.cancel()
+                                self.searchTask = nil
+                            }
+                        }.padding()
+                    } else {
+                        recorder
+                    }
                     if let problem = voice.problem {
                         Text(problem).font(.callout).foregroundStyle(.secondary)
                         if voice.denied, let url = URL(string: UIApplication.openSettingsURLString) {
                             Link("前往设置", destination: url)
                         }
                     }
-                    if !busy {
+                    if !busy && searchTask == nil {
                         resultsHeader
                         if rows.isEmpty {
                             emptyState
@@ -111,6 +128,8 @@ private struct HomeView: View {
         } message: { Text($0.text) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                searchTask?.cancel()
+                searchTask = nil
                 voice.cancel()
                 voice.stopSpeaking()
             } else if phase == .active && book.readFailed { book.reload() }
@@ -235,7 +254,7 @@ private struct HomeView: View {
                 Text("你问「\(answer.question)」").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
             HStack {
-                Text(answer == nil ? "最近记录" : "相关记录").font(.headline)
+                Text(answer == nil ? "最近记录" : (answer?.approximate == true ? "可能相关 · 请核对" : "相关记录")).font(.headline)
                 Text("\(rows.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
                 if let answer {
@@ -258,7 +277,7 @@ private struct HomeView: View {
                 Text("换个说法试试，或只说关键词，比如“护照”。").foregroundStyle(.secondary)
             } else {
                 Label("也可以用 Siri", systemImage: "sparkles").foregroundStyle(Color.pine).font(.headline)
-                Text("说“用随声记记一件事”，再告诉 Siri 想记住的内容。以后说“问问随声记”就能提问。")
+                Text("试试“用随声记记一下”或“问问随声记”，等 Siri 追问再说内容。点右上角的问号可查看快捷指令。")
                     .foregroundStyle(.secondary)
             }
         }
@@ -321,10 +340,24 @@ private struct HomeView: View {
             answer = nil
             if readAloud { voice.speak(original == nil ? "记住了。" : "已修改。") }
         } else {
-            let result = try book.ask(text)
+            voice.stopSpeaking()
+            searchTask?.cancel()
             savedID = nil
-            answer = result
-            if readAloud { voice.speak(result.spoken) }
+            answer = nil
+            searchTask = Task { @MainActor in
+                defer { if !Task.isCancelled { searchTask = nil } }
+                do {
+                    let result = try await book.ask(text)
+                    guard !Task.isCancelled else { return }
+                    answer = result
+                    if readAloud && scenePhase == .active { voice.speak(result.spoken) }
+                } catch {
+                    if !Task.isCancelled {
+                        lastInput = text
+                        message = error.localizedDescription
+                    }
+                }
+            }
         }
         lastInput = ""
     }
@@ -399,6 +432,8 @@ private struct EntryView: View {
 
 private struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var status = SemanticSearch.Status.checking
+    @State private var downloading = false
     var body: some View {
         NavigationStack {
             List {
@@ -408,11 +443,30 @@ private struct HelpView: View {
                 }
                 Section("查找和朗读") {
                     Text("选“问一问”，说出人名、物品或时间，例如“妈妈的生日是几号”。也可以直接问“生日”。")
-                    Text("按关键词和日期查找原文，最多朗读前三条。原话里的“明天”是相对于记录当天而言的。如果查不到，可以换用记录里的原词。")
+                    Text("记下“移动电源在背包里”后，可以问“我的充电宝搁哪儿了”。同义词和不同词序也能查，最多朗读前三条。记录中的“明天”按记录当天计算。")
                     Text("首页扬声器按钮控制本次使用时的自动朗读。")
                 }
+                Section("本机语义搜索") {
+                    switch status {
+                    case .checking: Text("正在检查中文模型…")
+                    case .ready: Label("中文模型已就绪", systemImage: "checkmark.circle")
+                    case .needsDownload, .failed:
+                        if status == .failed { Text("暂时无法加载模型，请检查网络后重试。") }
+                        Button(downloading ? "正在准备…" : "下载并启用中文模型") {
+                            downloading = true
+                            Task {
+                                status = await SemanticSearch.shared.status(download: true)
+                                downloading = false
+                            }
+                        }.disabled(downloading)
+                    case .unavailable: Text("此设备暂不提供中文模型。")
+                    }
+                    Text("同义词和日期查询随时可用。模型就绪后，查不到时还会在本机比较含义，显示最多三条“可能相关”的原话，只朗读第一条。模型由系统提供，记录不随下载发送。")
+                }
                 Section("通过 Siri") {
-                    Text("说“用随声记记一件事”或“问问随声记”，再根据提示说出内容。锁屏时可能需要先解锁。")
+                    Text("先解锁手机，说“用随声记记一下”或“问问随声记”，等 Siri 追问后再说内容。也可以把“随声记”换成“Echo Memo”。")
+                    ShortcutsLink(action: { MemoShortcuts.updateAppShortcutParameters() })
+                    Text("唤起不准时，在系统“快捷指令”中新建两条个人指令，分别添加 EchoMemo 的“记一件事”和“问一件事”。把输入设为“每次询问”，命名为“帮我存个事”和“翻翻我的记录”。以后直接对 Siri 说指令名。")
                 }
                 Section("数据与隐私") {
                     Text("记录以文字形式保存在本机，App 不保存录音。删除 App 会移除本地记录。")
@@ -420,6 +474,7 @@ private struct HelpView: View {
                 }
             }
             .navigationTitle("使用帮助")
+            .task { status = await SemanticSearch.shared.status() }
             .toolbar { Button("完成") { dismiss() } }
         }
     }

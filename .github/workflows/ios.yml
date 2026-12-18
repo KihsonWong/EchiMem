@@ -43,6 +43,8 @@ jobs:
           mv EchoMemo.app Payload/
           ditto -c -k --keepParent --norsrc Payload "$GITHUB_WORKSPACE/EchoMemo-unsigned.ipa"
           unzip -tq "$GITHUB_WORKSPACE/EchoMemo-unsigned.ipa"
+      - name: Verify Siri metadata and search engine in IPA
+        run: python3 Tests/check_ipa.py EchoMemo-unsigned.ipa
       - uses: actions/upload-artifact@v7
         with:
           name: EchoMemo-unsigned

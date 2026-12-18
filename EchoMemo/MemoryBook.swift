@@ -2,7 +2,7 @@ import Foundation
 import Combine
 import JavaScriptCore
 
-struct Memory: Codable, Identifiable, Equatable {
+struct Memory: Codable, Identifiable, Equatable, Sendable {
     let id: UUID
     var text: String
     let created: Date
@@ -19,9 +19,11 @@ struct Memory: Codable, Identifiable, Equatable {
 struct Answer {
     let question: String
     let matches: [Memory]
+    var approximate = false
 
     var spoken: String {
         guard let first = matches.first else { return "没有找到相关记录，试试换个关键词。" }
+        if approximate { return "这条可能相关，请核对。\(first.timestamp)，\(first.text)" }
         if matches.count == 1 { return "你在\(first.timestamp)记下了，\(first.text)" }
         let quotes = matches.prefix(3).map { "\($0.timestamp)，\($0.text)" }.joined(separator: "。")
         return "找到\(matches.count)条记录。" + quotes
@@ -106,10 +108,22 @@ final class MemoryBook: ObservableObject {
         try commit(entries.filter { $0.id != item.id })
     }
 
-    func ask(_ input: String) throws -> Answer {
+    func ask(_ input: String) async throws -> Answer {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { throw BookError.empty }
         try ensureReadable()
+        let (matches, candidates) = try lookup(question)
+        guard matches.isEmpty && !candidates.isEmpty else {
+            return Answer(question: question, matches: matches)
+        }
+        let related = try await SemanticSearch.shared.related(to: question, in: candidates)
+        try Task.checkCancellation()
+        // A concurrent edit or deletion must not surface the previous text.
+        let current = related.filter { entries.contains($0) }
+        return Answer(question: question, matches: current, approximate: !current.isEmpty)
+    }
+
+    private func lookup(_ question: String) throws -> ([Memory], [Memory]) {
         guard let url = Bundle.main.url(forResource: "Recall", withExtension: "js"),
               let source = try? String(contentsOf: url, encoding: .utf8),
               let context = JSContext() else { throw BookError.lookup }
@@ -118,15 +132,19 @@ final class MemoryBook: ObservableObject {
         let rows: [[String: Any]] = entries.map {
             ["text": $0.text, "time": $0.created.timeIntervalSince1970 * 1000]
         }
-        guard let function = context.objectForKeyedSubscript("recall"),
+        guard let function = context.objectForKeyedSubscript("recallPlan"),
               let result = function.call(withArguments: [question, rows, Date().timeIntervalSince1970 * 1000]),
-              context.exception == nil, let indices = result.toArray() as? [NSNumber] else {
+              context.exception == nil,
+              let indices = result.forProperty("indices")?.toArray() as? [NSNumber],
+              let candidates = result.forProperty("candidates")?.toArray() as? [NSNumber] else {
             throw BookError.lookup
         }
-        let matches: [Memory] = indices.compactMap { number in
-            let index = number.intValue
-            return entries.indices.contains(index) ? entries[index] : nil
+        func records(_ indices: [NSNumber]) -> [Memory] {
+            indices.compactMap { number in
+                let index = number.intValue
+                return entries.indices.contains(index) ? entries[index] : nil
+            }
         }
-        return Answer(question: question, matches: matches)
+        return (records(indices), records(candidates))
     }
 }

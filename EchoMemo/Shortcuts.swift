@@ -23,7 +23,7 @@ struct RecallIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let answer = try MemoryBook.shared.ask(question)
+        let answer = try await MemoryBook.shared.ask(question)
         return .result(dialog: "\(answer.spoken)")
     }
 }
@@ -31,10 +31,14 @@ struct RecallIntent: AppIntent {
 struct MemoShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: RememberIntent(), phrases: [
-            "用\(.applicationName)记一件事", "用\(.applicationName)记一下"
+            "用\(.applicationName)记一件事", "用\(.applicationName)记一下",
+            "帮我用\(.applicationName)记下来", "在\(.applicationName)里记一笔",
+            "\(.applicationName)帮我记一下", "\(.applicationName)记事"
         ], shortTitle: "记一件事", systemImageName: "mic.fill")
         AppShortcut(intent: RecallIntent(), phrases: [
-            "问问\(.applicationName)", "用\(.applicationName)查记录"
+            "问问\(.applicationName)", "用\(.applicationName)查记录",
+            "问一下\(.applicationName)", "用\(.applicationName)查一下",
+            "\(.applicationName)帮我找一下", "\(.applicationName)查记忆"
         ], shortTitle: "问一件事", systemImageName: "text.bubble.fill")
     }
 }

@@ -218,3 +218,53 @@ test('连续对话沿用明确地点，新的地点优先', () => {
 test('问句不能当作删除授权', () => {
     assert.equal(turn('确认删除？', 'confirm', 1).kind, 'cancel');
 });
+
+const stockNotes = ['厨房有一袋方便面和六袋螺蛳粉。', '冰箱里有12盒牛奶', '护照在背包里'];
+const propose = (s, index = -1, focus = '', rows = stockNotes) =>
+    turn(s, 'normal', index < 0 ? 0 : 1, rows[index] ?? '', rows, index, focus);
+for (const [request, index, expected] of [
+    ['我刚吃了两袋螺蛳粉', 0, '厨房有一袋方便面和4袋螺蛳粉。'],
+    ['螺丝粉吃掉了三袋', 0, '厨房有一袋方便面和3袋螺蛳粉。'],
+    ['又买了2袋泡面', 0, '厨房有3袋方便面和六袋螺蛳粉。'],
+    ['把螺蛳粉改成4袋', 0, '厨房有一袋方便面和4袋螺蛳粉。'],
+    ['喝了十二盒牛奶', 1, '冰箱里有0盒牛奶'],
+    ['牛奶补充了十一盒', 1, '冰箱里有23盒牛奶'],
+    ['把这条改成护照放在抽屉里', 2, '护照放在抽屉里'],
+    ['把护照的记录更新为护照在卧室', 2, '护照在卧室']
+]) test('只预览修改 · ' + request, () => {
+    const result = propose(request, index);
+    assert.equal(result.kind, 'preview');
+    assert.equal(result.index, index);
+    assert.equal(result.text, expected);
+});
+for (const request of ['吃了七袋螺蛳粉','吃了两盒螺蛳粉','吃了2袋','吃了两袋饼干','吃了1.5袋螺蛳粉','吃了2袋螺蛳粉和1袋泡面','又买了10000袋泡面','又买了０袋泡面','吃了2袋螺蛳粉吗','明天准备买2袋泡面','没吃两袋螺蛳粉','不要吃两袋螺蛳粉']) {
+    test('不生成错误修改 · ' + request, () => assert.notEqual(propose(request, 0).kind, 'preview'));
+}
+for (const [question, summary] of [
+    ['螺蛳粉还有多少', '按记录，厨房螺蛳粉还剩6袋。'], ['厨房还剩几袋泡面？','按记录，厨房方便面还剩1袋。'],
+    ['牛奶还剩多少盒了？', '按记录，冰箱牛奶还剩12盒。']
+]) test('数量问答 · ' + question, () => assert.equal(plan(question, stockNotes.map(s => note(s)), now).summary, summary));
+
+test('多物品上下文只调整刚才问过的物品，并可追问剩余量', () => {
+    const q = plan('螺蛳粉还剩多少袋', stockNotes.map(s => note(s)), now);
+    const change = propose('又吃了一袋', 0, q.focus);
+    assert.equal(change.text, '厨房有一袋方便面和5袋螺蛳粉。');
+    const followUp = propose('那还剩几袋？', 0, change.focus, [change.text]);
+    assert.equal(plan(followUp.text, [note(change.text)], now).summary, '按记录，厨房螺蛳粉还剩5袋。');
+});
+test('同名库存按地点区分，无明确地点时不合计或修改', () => {
+    const rows = ['厨房有2袋泡面', '办公室有5袋方便面'];
+    assert.equal(propose('吃了一袋泡面', -1, '', rows).kind, 'hint');
+    assert.equal(plan('泡面还剩多少', rows.map(s => note(s)), now).summary, undefined);
+    assert.equal(propose('办公室的泡面吃了一袋', -1, '', rows).text, '办公室有4袋方便面');
+});
+test('旧记录中的数量、空格和标点独立处理', () => {
+    const rows = ['厨房有 ２ 袋泡面，牛奶三盒。'];
+    assert.equal(propose('喝了一盒牛奶', -1, '', rows).text, '厨房有 ２ 袋泡面，牛奶2盒。');
+});
+for (const [input, state, kind] of [
+    ['确认修改', 'edit', 'apply'], ['确认更新。', 'edit','apply'], ['确认修改？','edit','cancel'],
+    ['确认删除','edit','cancel'], ['确认修改','confirm','cancel'], ['确认修改','normal','help'],
+    ['取消','edit','cancel'], ['别改了','edit','cancel'], ['撤销刚才的修改','normal','undo'],
+    ['查看修改历史','normal','history'], ['结束对话','edit','end']
+]) test('修改确认 · ' + state + input, () => assert.equal(turn(input, state, 1).kind, kind));

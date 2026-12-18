@@ -57,6 +57,7 @@ private struct HomeView: View {
     @State private var savedID: UUID?
     @State private var draft: Draft?
     @State private var pendingDeletion: Memory?
+    @State private var historyItem: Memory?
     @State private var message: String?
     @State private var showHelp = false
     @State private var showConversation = false
@@ -108,6 +109,12 @@ private struct HomeView: View {
         .background(Color.paper.ignoresSafeArea())
         .sheet(isPresented: $showHelp) { HelpView() }
         .sheet(isPresented: $showConversation) { ConversationView(readAloud: readAloud) }
+        .sheet(item: $historyItem) { original in
+            RevisionView(item: original) { text in
+                savedID = try book.update(original, to: text).id
+                answer = nil
+            }
+        }
         .sheet(item: $draft) { draft in
             EntryView(draft: draft) { text in
                 try submit(text, original: draft.original)
@@ -261,6 +268,7 @@ private struct HomeView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let answer {
                 Text("你问「\(answer.question)」").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                if let summary = answer.summary { Text(summary).font(.headline).foregroundStyle(Color.pine) }
             }
             HStack {
                 Text(answer == nil ? "最近记录" : (answer?.approximate == true ? "可能相关 · 请核对" : "相关记录")).font(.headline)
@@ -300,10 +308,16 @@ private struct HomeView: View {
                 if savedID == item.id {
                     Label("已保存", systemImage: "checkmark.circle.fill").foregroundStyle(Color.pine)
                 }
-                Text(item.timestamp).foregroundStyle(.secondary)
+                Text((item.edited == nil ? "" : "已更新 · ") + item.timestamp).foregroundStyle(.secondary)
                 Spacer()
                 Menu {
                     Button("朗读", systemImage: "speaker.wave.2") { voice.speak(item.text) }
+                    if item.history?.isEmpty == false {
+                        Button("修改历史", systemImage: "clock.arrow.circlepath") {
+                            voice.stopSpeaking()
+                            historyItem = item
+                        }
+                    }
                     Button("编辑", systemImage: "pencil") {
                         voice.stopSpeaking()
                         draft = Draft(mode: .remember, original: item, text: item.text)
@@ -345,7 +359,8 @@ private struct HomeView: View {
 
     private func submit(_ text: String, original: Memory? = nil) throws {
         if mode == .remember || original != nil {
-            savedID = try book.save(text, replacing: original?.id).id
+            if let original { savedID = try book.update(original, to: text).id }
+            else { savedID = try book.save(text).id }
             answer = nil
             if readAloud { voice.speak(original == nil ? "记住了。" : "已修改。") }
         } else {
@@ -439,6 +454,42 @@ private struct EntryView: View {
     }
 }
 
+private struct RevisionView: View {
+    let item: Memory
+    let restore: (String) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var pending: String?
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("当前内容") { Text(item.text) }
+                if let problem { Text(problem).foregroundStyle(.red) }
+                Section("以前的版本（最多保留 10 个）") {
+                    ForEach(item.history ?? [], id: \.date) { revision in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(Memory.timestamp(revision.date)).font(.caption).foregroundStyle(.secondary)
+                            Text(revision.text)
+                            Button("恢复这个版本") { pending = revision.text }
+                                .buttonStyle(.borderless).disabled(revision.text == item.text)
+                        }.padding(.vertical, 6)
+                    }
+                }
+            }
+            .navigationTitle("修改历史")
+            .toolbar { Button("完成") { dismiss() } }
+            .alert("恢复为这个版本？", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), presenting: pending) { text in
+                Button("恢复") {
+                    do { try restore(text); dismiss() }
+                    catch { problem = error.localizedDescription }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { Text($0) }
+        }
+    }
+}
+
 private struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var status = SemanticSearch.Status.checking
@@ -455,6 +506,10 @@ private struct HelpView: View {
             List {
                 Section {
                     LabeledContent("EchoMemo 版本", value: versionLabel)
+                }
+                Section("更新记忆") {
+                    Text("在连续对话里说“记一下，厨房有五袋泡面”，再说“吃了两袋泡面”。核对前后内容并说“确认修改”。问“泡面还剩几袋”可查余量。")
+                    Text("查到一条记录后，可说“把这条改成”加完整新内容，或说“撤销修改”。点记录的“…”可查看和恢复最近 10 个历史版本。删除记录也会删除它的历史。")
                 }
                 Section("语音记事") {
                     Text("点“连续对话”再点“开始语音对话”。先说“记一下，厨房有两袋泡面”，等回答后问“还有什么吃的”。说“删除刚才那条”，核对原文后说“确认删除”或“取消”。对话期间会继续听下一句，说“结束对话”即可停止。")

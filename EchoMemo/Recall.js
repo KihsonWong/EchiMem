@@ -90,6 +90,8 @@ function recallPlan(question, notes, now) {
     }
     const q = clean(question);
     if (!q) return empty;
+    const stock = quantityAnswer(question, notes);
+    if (stock) return stock;
     const target = dates(q, now, new Date(now).getFullYear())[0];
     const dated = target !== undefined;
     const period = q.match(periodPattern)?.[0];
@@ -206,7 +208,7 @@ function recallPlan(question, notes, now) {
 
 // One turn of the foreground conversation. The native side keeps the actual
 // records, rechecks their identity and expires pending confirmations.
-function conversationTurn(input, state, count, lastText = '') {
+function conversationTurn(input, state, count, lastText = '', records = [], current = -1, focus = '') {
     const raw = input.trim();
     const key = raw.normalize('NFKC').replace(/[\s\p{P}]/gu, '');
     if (/^(结束对话|退出对话|停止对话|结束聊天|再见)$/.test(key)) return {kind:'end'};
@@ -214,7 +216,8 @@ function conversationTurn(input, state, count, lastText = '') {
     // A reply during confirmation can only approve this exact pending record
     // or cancel. Never carry the approval forward to another operation.
     if (state === 'confirm') return {kind:/^确认删除[。.!！]?$/.test(raw.replace(/\s/g, '')) ? 'remove' : 'cancel'};
-    if (!key || /^(删除|删掉|确认删除|确认|确定|是|好|好的|删除全部|全部删除|清空.*|删除所有.*)$/.test(key)) return {kind:'help'};
+    if (state === 'edit') return {kind:/^确认(?:修改|更新)[。.!！]?$/.test(raw.replace(/\s/g, '')) ? 'apply' : 'cancel'};
+    if (!key || /^(确认修改|确认更新|删除|删掉|确认删除|确认|确定|是|好|好的|删除全部|全部删除|清空.*|删除所有.*)$/.test(key)) return {kind:'help'};
     const ordinal = key.match(/^(?:请|帮我)?(?:删除|删掉|删|选|选择)?第?([一二两三四五六七八九十]|\d+)(?:条|个)(?:记录|记忆)?$/);
     if (ordinal && (state === 'choose' || /删/.test(key))) {
         const index = Number(ordinal[1]) || '零一二三四五六七八九十'.indexOf(ordinal[1].replace('两','二'));
@@ -223,6 +226,8 @@ function conversationTurn(input, state, count, lastText = '') {
     if (state === 'choose') return {kind:'cancel'};
     const save = raw.match(/^(?:请\s*)?(?:帮我|给我|替我)?(?:记一件事|记下来|记下|记一下|记住|记个事|记录一下|记录|保存一下|保存)[\s，,。:：]*(.*)$/s);
     if (save) return save[1].replace(/[\s\p{P}]/gu, '') ? {kind:'save', text:save[1]} : {kind:'help'};
+    const change = changeRequest(raw, records, current, focus);
+    if (change) return change;
     const deletion = key.match(/^(?:请)?(?:帮我|给我)?把?(.+?)(?:删掉|删除|删了)$/) ||
         key.match(/^(?:请)?(?:帮我|给我)?(?:删除|删掉|删|忘掉)(.+)$/);
     if (deletion) {
@@ -235,6 +240,14 @@ function conversationTurn(input, state, count, lastText = '') {
     }
     if (/删|清空|^忘掉/.test(key)) return {kind:'help'};
     const question = raw.replace(/^(?:请问|帮我查一下|查一下|问一下|问一件事)[\s，,。:：]*/, '');
+    if (count === 1 && /^(?:那|现在|它|还|一共|总共|有|剩下|剩)*(?:多少|几)[袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯]?[了呢啊呀]*$/.test(key)) {
+        const items = quantityItems(lastText).filter(item => !focus || item.name === focus);
+        if (items.length === 1) {
+            const item = items[0];
+            return {kind:'ask', text:item.place + item.name + key.replace(/^(?:那|现在|它|总共)+/, '')};
+        }
+        if (items.length > 1) return {kind:'hint', text:'这条记录有多种物品，请说出具体名称。'};
+    }
     if (count === 1 && /^(?:还|那|有|剩|都)/.test(key)) {
         const places = new Set(lastText.match(/厨房|冰箱|冷冻室|冷藏室|橱柜|储藏室|储物柜|食品柜|零食柜|餐桌|背包|家里/g));
         if (places.size === 1) {
@@ -243,4 +256,132 @@ function conversationTurn(input, state, count, lastText = '') {
         }
     }
     return question ? {kind:'ask', text:question} : {kind:'help'};
+}
+
+// Quantities are read from the current text each time. Offsets refer to the
+// original string so a proposal only replaces the number, preserving other items.
+const amountPattern = /([0-9０-９]+|[零一二两三四五六七八九十]+)\s*([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯])/g;
+const placePattern = /厨房|冰箱|冷冻室|冷藏室|橱柜|储藏室|储物柜|食品柜|零食柜|餐桌|背包|家里|客厅|卧室|办公室|仓库/g;
+function integerAmount(value) {
+    const s = value.normalize('NFKC').replace(/两/g, '二');
+    if (/^\d{1,4}$/.test(s)) return Number(s);
+    const digits = '零一二三四五六七八九';
+    if (s.length === 1 && digits.includes(s)) return digits.indexOf(s);
+    const parts = s.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/);
+    return parts ? 10 * digits.indexOf(parts[1] || '一') + digits.indexOf(parts[2] || '零') : NaN;
+}
+function itemKey(name) {
+    return name.replace(/螺丝粉/g, '螺蛳粉').replace(/^(泡面|速食面)$/, '方便面');
+}
+function quantityItems(text) {
+    if (/密码|验证码|电话|邮箱|身份证|银行卡|取件码|账号|\d{5,}|[?？]|吃了|吃掉|买了|喝了|用掉|打算|准备|计划|需要|记得|没有|欠|借/.test(text)) return [];
+    const places = new Set(text.match(placePattern));
+    if (places.size > 1) return [];
+    const place = [...places][0] || '';
+    const items = [];
+    for (const segment of text.matchAll(/[^，,、。；;\n和与]+/g)) {
+        const part = segment[0];
+        const amounts = Array.from(part.matchAll(amountPattern));
+        if (amounts.length !== 1) continue;
+        const [m] = amounts;
+        const value = integerAmount(m[1]);
+        if (!Number.isFinite(value)) continue;
+        const prefix = part.slice(0, m.index).replace(/\s/g, '').replace(place, '')
+            .replace(/^(?:在|我的|我家|我|里面|里|中|的|放着|放了|存着|库存|现在|还|剩下|剩|有|共|一共|另外|以及|[:：])+/, '');
+        const suffix = part.slice(m.index + m[0].length).replace(/\s/g, '').replace(/[了！!\.]+$/, '');
+        const name = suffix || prefix.replace(/(?:还剩下?|还有|有|剩下?|库存|[:：])+$/, '');
+        if ((prefix && suffix) || !/^[\p{Script=Han}A-Za-z]{1,12}$/u.test(name)) continue;
+        items.push({place, name, unit:m[2], value, start:segment.index + m.index, length:m[1].length});
+    }
+    return items;
+}
+function quantityAnswer(input, notes) {
+    const q = input.normalize('NFKC').replace(/[\s，,。?？!！]/g, '')
+        .replace(/^(?:请问|我想知道|帮我看看|我家|现在|目前)+/, '').replace(/[了呢啊呀]+$/, '');
+    const amount = q.match(/(?:还剩下?|还有|有|剩下?|剩余|共计|一共)?(?:多少|几)([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯]?)/);
+    if (!amount) return null;
+    const place = q.match(placePattern)?.[0] || '';
+    const name = q.replace(amount[0], '').replace(place, '').replace(/^(?:里|的|在|还有|还|有|剩下|剩|一共|现在)+/, '').replace(/(?:还|一共|现在|目前)$/, '');
+    if (!name) return null;
+    const found = [];
+    notes.forEach((note, index) => {
+        for (const item of quantityItems(note.text)) {
+            if (itemKey(item.name) !== itemKey(name) || (place && place !== item.place)) continue;
+            if (amount[1] && item.unit !== amount[1]) continue;
+            found.push({index, item, time:note.time});
+        }
+    });
+    if (!found.length) return null;
+    found.sort((a,b) => b.time - a.time);
+    const result = {indices:[...new Set(found.map(f => f.index))], candidates:[]};
+    if (found.length === 1) {
+        const {name, value, unit, place} = found[0].item;
+        result.summary = `按记录，${place}${name}还剩${value}${unit}。`;
+        result.focus = name;
+    }
+    return result;
+}
+
+function changeRequest(raw, records, current, focus) {
+    const text = raw.replace(/[。！!]+$/, '').replace(/^(?:请|帮我|给我)+/, '');
+    if (/^(?:撤销|撤回|还原)(?:刚才的?|上一次的?|上次的?|这次的?)?(?:修改|更新)$/.test(text)) return {kind:'undo'};
+    if (/^(?:查看|看看|查一下)?(?:这条的?)?(?:修改历史|更新历史|历史版本)$/.test(text)) return {kind:'history'};
+    const hint = text => ({kind:'hint', text});
+    if (/[?？]/.test(text) || /(?:吗|了吗|呢)$/.test(text)) return null;
+    const rewrite = text.match(/^(?:把|将)?(.*?)(?:修改为|更新为|改为|改成|修改成|更新成)[，,:：\s]*(.+)$/s);
+    if (rewrite) {
+        const target = rewrite[1].replace(/^关于/, '').replace(/(?:的记录|的记忆|那条记录)$/, '').trim();
+        const value = rewrite[2].trim();
+        const context = /^(?:刚才|刚刚)?(?:那条|这条|它|上一条)?$/.test(target);
+        let index = current;
+        if (!context) {
+            const matches = records.flatMap((record, i) => record.includes(target) ? [i] : []);
+            if (matches.length !== 1) return hint('没有唯一匹配的记录，请先查出一条，再说“把这条改成”加完整新内容。');
+            index = matches[0];
+        }
+        if (index < 0 || !records[index]) return hint('请先查出一条要修改的记录。');
+        if (!value.replace(/[\s\p{P}]/gu, '')) return hint('请说出完整的新内容。');
+        // A bare count updates the referenced item, never the entire sentence.
+        const count = value.match(amountPattern);
+        if (!count || count[0] !== value) return {kind:'preview', index, text:value};
+        return adjustQuantity('set', value, context ? '' : target, records, index, focus);
+    }
+    const q = text.normalize('NFKC').replace(/[\s,，]/g, '').replace(/^(?:我|今天|刚才|刚刚|刚|又|再|已经)+/, '');
+    const change = q.match(/^(.*?)(吃掉|喝掉|用掉|消耗|拿走|取走|送出|减少|减去|吃|喝|用了|买回|买入|买|补充|补货|增加|加上|补)(?:了)?(.+)$/);
+    if (!change || !change[3].match(amountPattern)) return null;
+    const operation = /^(买|补|增|加)/.test(change[2]) ? 'add' : 'subtract';
+    return adjustQuantity(operation, change[3], change[1].replace(/(?:又|已经|刚才)$/, ''), records, current, focus);
+}
+
+function adjustQuantity(operation, tail, subject, records, current, focus) {
+    const hint = text => ({kind:'hint', text});
+    const amounts = Array.from(tail.matchAll(amountPattern));
+    if (amounts.length !== 1 || amounts[0].index !== 0) return hint('请一次只说一种物品的整数数量和单位。');
+    const [m] = amounts;
+    const amount = integerAmount(m[1]);
+    if (!Number.isFinite(amount) || (amount === 0 && operation !== 'set')) return hint('这个数量无法处理，请核对原记录。');
+    const description = subject + tail.slice(m[0].length);
+    const place = description.match(placePattern)?.[0] || '';
+    const name = description.replace(place, '').replace(/^(?:在|里|的|把|从)+/, '').replace(/的$/, '');
+    if (!name && current < 0) return hint('请告诉我物品名称，例如“吃了两袋泡面”。');
+    const options = [];
+    records.forEach((text, index) => {
+        if ((!name || operation === 'set') && index !== current) return;
+        for (const item of quantityItems(text)) {
+            if (place && place !== item.place) continue;
+            const target = name || focus;
+            if (target && itemKey(target) !== itemKey(item.name)) continue;
+            options.push({index, item});
+        }
+    });
+    if (!options.length) return hint('没有找到对应的数量记录。请先记下物品、数量和单位。');
+    if (options.length > 1) return hint('有多个可能的目标，请说出物品名称和地点，或在记录菜单里编辑。');
+    const {index, item} = options[0];
+    if (m[2] !== item.unit) return hint(`原记录的单位是“${item.unit}”，请使用同一单位。`);
+    const value = operation === 'set' ? amount : item.value + (operation === 'add' ? amount : -amount);
+    if (value < 0) return hint(`记录中只有${item.value}${item.unit}${item.name}，请核对数量。`);
+    if (value > 9999) return hint('结果超出支持范围，请手动编辑。');
+    const original = records[index];
+    return {kind:'preview', index, focus:item.name,
+        text:original.slice(0, item.start) + value + original.slice(item.start + item.length)};
 }

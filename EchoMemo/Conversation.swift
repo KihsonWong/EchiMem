@@ -9,7 +9,7 @@ struct ConversationView: View {
         let text: String
         let mine: Bool
     }
-    private enum Stage: String { case normal, choose, confirm }
+    private enum Stage: String { case normal, choose, confirm, edit }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = Voice()
@@ -17,6 +17,8 @@ struct ConversationView: View {
     @State private var lines: [Line] = []
     @State private var stage = Stage.normal
     @State private var references: [Memory] = []
+    @State private var proposedText: String?
+    @State private var focus = ""
     @State private var deadline: Date?
     @State private var running = false
     @State private var input = ""
@@ -53,7 +55,7 @@ struct ConversationView: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("说“记一下”来保存，直接提问来查找。要删除，请说“删掉刚才那条”或“删除关于护照的记录”。")
+                    Text("说“记一下”来保存，直接提问来查找。试试“吃了两袋泡面”“把这条改成……”或“删掉刚才那条”。修改和删除都要单独确认。")
                         .font(.callout).foregroundStyle(.secondary)
                     ForEach(lines) { line in
                         Text(line.text).textSelection(.enabled)
@@ -82,7 +84,8 @@ struct ConversationView: View {
             }
             if stage != .normal && work == nil {
                 HStack {
-                    Button("取消删除") { submit("取消") }
+                    Button("取消") { submit("取消") }
+                    if stage == .edit { Button("确认修改") { submit("确认修改") } }
                     if stage == .confirm {
                         Button("确认删除", role: .destructive) { submit("确认删除") }
                     }
@@ -116,6 +119,8 @@ struct ConversationView: View {
     private func clearSelection() {
         stage = .normal
         references = []
+        focus = ""
+        proposedText = nil
         deadline = nil
     }
 
@@ -169,8 +174,18 @@ struct ConversationView: View {
         return "找到多条记录。请说第几条，或说取消。\n" + list.joined(separator: "\n")
     }
 
+    private func preview(_ item: Memory, text: String, name: String = "") -> String {
+        guard text != item.text else { return "内容相同，记录没有变化。" }
+        references = [item]
+        proposedText = text
+        focus = name
+        stage = .edit
+        deadline = Date().addingTimeInterval(90)
+        return "原记录，\(item.text)\n准备改为，\(text)\n请说“确认修改”或“取消”。"
+    }
+
     private func respond(_ text: String) async throws -> String {
-        let action = try book.conversationTurn(text, state: stage.rawValue, references: references)
+        let action = try book.conversationTurn(text, state: stage.rawValue, references: references, focus: focus)
         switch action.kind {
         case "end":
             running = false
@@ -178,7 +193,32 @@ struct ConversationView: View {
             return "对话已结束。"
         case "cancel":
             clearSelection()
-            return "已取消，没有删除记录。"
+            return "已取消，记录没有变化。"
+        case "hint":
+            return action.text
+        case "preview":
+            guard book.entries.indices.contains(action.index) else { throw BookError.changed }
+            return preview(book.entries[action.index], text: action.text, name: action.focus)
+        case "apply":
+            guard stage == .edit, references.count == 1, let proposedText,
+                  (deadline ?? .distantPast) > Date() else {
+                clearSelection()
+                return "确认已过期，请重新提出修改。"
+            }
+            let updated = try book.update(references[0], to: proposedText)
+            stage = .normal
+            self.proposedText = nil
+            deadline = nil
+            references = [updated]
+            return "已更新，\(updated.text)"
+        case "history", "undo":
+            guard references.count == 1, let item = references.first, book.entries.contains(item) else {
+                return "请先查出一条明确的记录，再查看历史或撤销修改。"
+            }
+            guard let versions = item.history, let previous = versions.first else { return "这条记录还没有修改历史。" }
+            if action.kind == "undo" { return preview(item, text: previous.text) }
+            let recent = versions.prefix(3).map { "\(Memory.timestamp($0.date))，\($0.text)" }
+            return "当前记录，\(item.text)\n最近的历史版本，\n" + recent.joined(separator: "\n")
         case "remove":
             let item = references.first
             let authorized = stage == .confirm && references.count == 1 && (deadline ?? .distantPast) > Date()
@@ -188,6 +228,11 @@ struct ConversationView: View {
             lines.removeAll()
             return "已删除这条记录。"
         case "save":
+            clearSelection()
+            if let existing = book.entries.first(where: { $0.text == action.text }) {
+                references = [existing]
+                return "已经有相同的记录，未重复保存。"
+            }
             let item = try book.save(action.text)
             references = [item]
             return "已记下，\(item.text)"
@@ -195,7 +240,10 @@ struct ConversationView: View {
             clearSelection()
             let answer = try await book.ask(action.text)
             try Task.checkCancellation()
-            if !answer.approximate { references = Array(answer.matches.prefix(3)) }
+            if !answer.approximate {
+                references = Array(answer.matches.prefix(3))
+                focus = answer.focus ?? ""
+            }
             return answer.spoken
         case "find":
             return choose(try book.deletionMatches(action.text))

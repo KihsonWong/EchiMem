@@ -45,6 +45,15 @@ jobs:
           unzip -tq "$GITHUB_WORKSPACE/EchoMemo-unsigned.ipa"
       - name: Verify Siri metadata and search engine in IPA
         run: python3 Tests/check_ipa.py EchoMemo-unsigned.ipa
+      - name: Verify old records, updates and history with JavaScriptCore
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/MemorySmoke"
+          cp EchoMemo/Recall.js "$RUNNER_TEMP/MemorySmoke/"
+          MACOSX_DEPLOYMENT_TARGET=15.0 xcrun --sdk macosx swiftc -parse-as-library \
+            EchoMemo/MemoryBook.swift EchoMemo/SemanticSearch.swift Tests/MemorySmoke.swift \
+            -o "$RUNNER_TEMP/MemorySmoke/check"
+          "$RUNNER_TEMP/MemorySmoke/check"
       - uses: actions/upload-artifact@v7
         with:
           name: EchoMemo-unsigned

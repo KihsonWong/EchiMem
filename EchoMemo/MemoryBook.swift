@@ -3,16 +3,28 @@ import Combine
 import JavaScriptCore
 
 struct Memory: Codable, Identifiable, Equatable, Sendable {
+    struct Revision: Codable, Equatable, Sendable {
+        let text: String
+        let date: Date
+    }
     let id: UUID
     var text: String
     let created: Date
+    var edited: Date?
+    var history: [Revision]?
+
+    var currentDate: Date { edited ?? created }
 
     var timestamp: String {
+        Self.timestamp(currentDate)
+    }
+
+    static func timestamp(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = Calendar.current.isDate(created, equalTo: Date(), toGranularity: .year)
+        formatter.dateFormat = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
             ? "M月d日 HH:mm" : "yyyy年M月d日 HH:mm"
-        return formatter.string(from: created)
+        return formatter.string(from: date)
     }
 }
 
@@ -20,9 +32,12 @@ struct Answer {
     let question: String
     let matches: [Memory]
     var approximate = false
+    var summary: String?
+    var focus: String?
 
     var spoken: String {
         guard let first = matches.first else { return "没有找到相关记录，试试换个关键词。" }
+        if let summary { return summary }
         if approximate { return "这条可能相关，请核对。\(first.timestamp)，\(first.text)" }
         if matches.count == 1 { return "你在\(first.timestamp)记下了，\(first.text)" }
         let quotes = matches.prefix(3).map { "\($0.timestamp)，\($0.text)" }.joined(separator: "。")
@@ -31,11 +46,12 @@ struct Answer {
 }
 
 enum BookError: LocalizedError {
-    case empty, missing, read, write, lookup
+    case empty, missing, changed, read, write, lookup
     var errorDescription: String? {
         switch self {
         case .empty: return "请先说一句话或输入文字。"
         case .missing: return "这条记录已经被删除。"
+        case .changed: return "记录有变化，请重新查看后再修改。"
         case .read: return "暂时无法读取记录。请解锁设备后重试，原文件会保留。"
         case .write: return "保存失败，请检查设备存储空间后重试。"
         case .lookup: return "暂时无法查询，请在最近记录中查看。"
@@ -93,14 +109,27 @@ final class MemoryBook: ObservableObject {
         var updated = entries
         if let id {
             guard let index = updated.firstIndex(where: { $0.id == id }) else { throw BookError.missing }
-            updated[index].text = text
+            var item = updated.remove(at: index)
+            if item.text == text { return item }
+            let previous = Memory.Revision(text: item.text, date: item.currentDate)
+            item.history = [previous] + Array((item.history ?? []).prefix(9))
+            item.edited = Date()
+            item.text = text
+            updated.insert(item, at: 0)
             try commit(updated)
-            return updated[index]
+            return item
         }
         let item = Memory(id: UUID(), text: text, created: Date())
         updated.insert(item, at: 0)
         try commit(updated)
         return item
+    }
+
+    @discardableResult
+    func update(_ original: Memory, to text: String) throws -> Memory {
+        try ensureReadable()
+        guard entries.contains(original) else { throw BookError.changed }
+        return try save(text, replacing: original.id)
     }
 
     func remove(_ item: Memory) throws {
@@ -112,16 +141,16 @@ final class MemoryBook: ObservableObject {
     func deletionMatches(_ query: String) throws -> [Memory] {
         try ensureReadable()
         // Never select a record based on a model's approximate suggestion.
-        return try lookup(query).0
+        return try lookup(query).matches
     }
 
     func ask(_ input: String) async throws -> Answer {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { throw BookError.empty }
         try ensureReadable()
-        let (matches, candidates) = try lookup(question)
+        let (matches, candidates, summary, focus) = try lookup(question)
         guard matches.isEmpty && !candidates.isEmpty else {
-            return Answer(question: question, matches: matches)
+            return Answer(question: question, matches: matches, summary: summary, focus: focus)
         }
         let related = try await SemanticSearch.shared.related(to: question, in: candidates)
         try Task.checkCancellation()
@@ -139,20 +168,22 @@ final class MemoryBook: ObservableObject {
         return context
     }
 
-    func conversationTurn(_ input: String, state: String, references: [Memory]) throws -> (kind: String, text: String, index: Int) {
+    func conversationTurn(_ input: String, state: String, references: [Memory], focus: String) throws -> (kind: String, text: String, index: Int, focus: String) {
+        try ensureReadable()
         let context = try makeContext()
-        let args: [Any] = [input, state, references.count, references.first?.text ?? ""]
+        let current = references.count == 1 ? entries.firstIndex(of: references[0]) : nil
+        let args: [Any] = [input, state, references.count, references.first?.text ?? "", entries.map(\.text), current ?? -1, focus]
         guard let function = context.objectForKeyedSubscript("conversationTurn"),
               let result = function.call(withArguments: args)?.toDictionary(),
               context.exception == nil, let kind = result["kind"] as? String else { throw BookError.lookup }
-        return (kind, result["text"] as? String ?? "", result["index"] as? Int ?? -1)
+        return (kind, result["text"] as? String ?? "", result["index"] as? Int ?? -1, result["focus"] as? String ?? "")
     }
 
-    private func lookup(_ question: String) throws -> ([Memory], [Memory]) {
+    private func lookup(_ question: String) throws -> (matches: [Memory], candidates: [Memory], summary: String?, focus: String?) {
         let context = try makeContext()
         // Pass the text as values only, never as part of executable source.
         let rows: [[String: Any]] = entries.map {
-            ["text": $0.text, "time": $0.created.timeIntervalSince1970 * 1000]
+            ["text": $0.text, "time": $0.currentDate.timeIntervalSince1970 * 1000]
         }
         guard let function = context.objectForKeyedSubscript("recallPlan"),
               let result = function.call(withArguments: [question, rows, Date().timeIntervalSince1970 * 1000]),
@@ -167,6 +198,7 @@ final class MemoryBook: ObservableObject {
                 return entries.indices.contains(index) ? entries[index] : nil
             }
         }
-        return (records(indices), records(candidates))
+        return (records(indices), records(candidates), result.forProperty("summary")?.toObject() as? String,
+                result.forProperty("focus")?.toObject() as? String)
     }
 }

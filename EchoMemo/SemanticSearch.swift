@@ -58,7 +58,7 @@ actor SemanticSearch {
 
     static func ranked(_ candidates: [(Memory, Double)], threshold: Double) -> [Memory] {
         var scores = candidates.filter { $0.1.isFinite && $0.1 >= threshold }
-        scores.sort { $0.1 == $1.1 ? $0.0.created > $1.0.created : $0.1 > $1.1 }
+        scores.sort { $0.1 == $1.1 ? $0.0.currentDate > $1.0.currentDate : $0.1 > $1.1 }
         guard let best = scores.first?.1 else { return [] }
         return scores.prefix(3).filter { $0.1 >= best - 0.04 }.map { $0.0 }
     }

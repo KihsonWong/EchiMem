@@ -183,3 +183,38 @@ test('包含多种食物和数量的记录在没有语义模型时直接命中',
     assert.deepEqual(Array.from(result.indices), [0]);
     assert.deepEqual(Array.from(result.candidates), []);
 });
+
+const turn = vm.runInNewContext(source + '\nconversationTurn');
+for (const [input, state, count, kind, value] of [
+    ['记一下，厨房有两袋泡面', 'normal', 0, 'save', '厨房有两袋泡面'],
+    ['帮我记住：A-1 在门口。', 'normal', 0, 'save', 'A-1 在门口。'],
+    ['厨房还有什么吃的？', 'normal', 1, 'ask', '厨房还有什么吃的？'],
+    ['问一下，护照在哪？','normal',0,'ask','护照在哪？'],
+    ['记一下', 'normal', 0, 'help'], ['删除', 'normal', 1, 'help'],
+    ['删除关于护照的记录', 'normal', 0, 'find', '护照'],
+    ['删掉刚才那条', 'normal', 1, 'select', 0], ['把刚才那条删掉', 'normal', 1, 'select', 0],
+    ['删除那条', 'normal', 0, 'missing'], ['删掉它', 'normal', 2, 'choose'],
+    ['删除第二条', 'normal', 2, 'select', 1], ['第一条', 'choose', 2, 'select', 0],
+    ['第2条', 'choose', 2, 'select', 1], ['第三条', 'choose', 2, 'missing'],
+    ['确认删除', 'choose', 2, 'help'], ['取消', 'confirm', 1, 'cancel'],
+    ['不要确认删除', 'confirm', 1, 'cancel'], ['确认删除。', 'confirm', 1, 'remove'],
+    ['确认删除', 'normal', 1, 'help'], ['好', 'confirm', 1, 'cancel'],
+    ['记一下别的事情', 'confirm', 1, 'cancel'], ['删除全部记录', 'normal', 1, 'help'],
+    ['把所有记录删掉', 'normal', 1, 'help'], ['结束对话', 'confirm', 1, 'end']
+]) test(`对话 · ${state} · ${input}`, () => {
+    const action = turn(input, state, count);
+    assert.equal(action.kind, kind);
+    assert.equal(action.text ?? action.index, value);
+});
+
+test('连续对话沿用明确地点，新的地点优先', () => {
+    const context = '厨房有两袋方便面';
+    assert.equal(turn('还有什么吃的', 'normal', 1, context).text, '厨房还有什么吃的');
+    assert.equal(turn('冰箱还有什么吃的', 'normal', 1, context).text, '冰箱还有什么吃的');
+    assert.equal(turn('还有什么吃的', 'normal', 2, context).text, '还有什么吃的');
+    assert.equal(turn('还有什么吃的', 'normal', 1, '厨房和冰箱里都有苹果').text, '还有什么吃的');
+});
+
+test('问句不能当作删除授权', () => {
+    assert.equal(turn('确认删除？', 'confirm', 1).kind, 'cancel');
+});

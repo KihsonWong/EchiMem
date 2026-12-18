@@ -203,3 +203,44 @@ function recallPlan(question, notes, now) {
     const indices = (latest ? hits.slice(0, 1) : hits).map(hit => hit.index);
     return { indices, candidates: hits.length ? [] : candidates };
 }
+
+// One turn of the foreground conversation. The native side keeps the actual
+// records, rechecks their identity and expires pending confirmations.
+function conversationTurn(input, state, count, lastText = '') {
+    const raw = input.trim();
+    const key = raw.normalize('NFKC').replace(/[\s\p{P}]/gu, '');
+    if (/^(结束对话|退出对话|停止对话|结束聊天|再见)$/.test(key)) return {kind:'end'};
+    if (/^(取消|算了|不用了|不要删了?|不删了?|别删了?|取消删除|不确认|不要|停止)$/.test(key)) return {kind:'cancel'};
+    // A reply during confirmation can only approve this exact pending record
+    // or cancel. Never carry the approval forward to another operation.
+    if (state === 'confirm') return {kind:/^确认删除[。.!！]?$/.test(raw.replace(/\s/g, '')) ? 'remove' : 'cancel'};
+    if (!key || /^(删除|删掉|确认删除|确认|确定|是|好|好的|删除全部|全部删除|清空.*|删除所有.*)$/.test(key)) return {kind:'help'};
+    const ordinal = key.match(/^(?:请|帮我)?(?:删除|删掉|删|选|选择)?第?([一二两三四五六七八九十]|\d+)(?:条|个)(?:记录|记忆)?$/);
+    if (ordinal && (state === 'choose' || /删/.test(key))) {
+        const index = Number(ordinal[1]) || '零一二三四五六七八九十'.indexOf(ordinal[1].replace('两','二'));
+        return index >= 1 && index <= count ? {kind:'select', index:index-1} : {kind:'missing'};
+    }
+    if (state === 'choose') return {kind:'cancel'};
+    const save = raw.match(/^(?:请\s*)?(?:帮我|给我|替我)?(?:记一件事|记下来|记下|记一下|记住|记个事|记录一下|记录|保存一下|保存)[\s，,。:：]*(.*)$/s);
+    if (save) return save[1].replace(/[\s\p{P}]/gu, '') ? {kind:'save', text:save[1]} : {kind:'help'};
+    const deletion = key.match(/^(?:请)?(?:帮我|给我)?把?(.+?)(?:删掉|删除|删了)$/) ||
+        key.match(/^(?:请)?(?:帮我|给我)?(?:删除|删掉|删|忘掉)(.+)$/);
+    if (deletion) {
+        const target = deletion[1].replace(/^关于/, '').replace(/(?:的?那条)?(?:的记录|的记忆)$/, '');
+        if (/^(?:刚才|刚刚|上次)?(?:记下的|记的|查到的|找到的|保存的)?(?:这条|那条|它|这个|上一条|这条记录|那条记录|这条记忆|那条记忆)$/.test(target)) {
+            return count === 1 ? {kind:'select', index:0} : {kind:count ? 'choose' : 'missing'};
+        }
+        if (!target || /全部|所有|清空|这些|那些|一条记录|一个记忆/.test(target)) return {kind:'help'};
+        return {kind:'find', text:target};
+    }
+    if (/删|清空|^忘掉/.test(key)) return {kind:'help'};
+    const question = raw.replace(/^(?:请问|帮我查一下|查一下|问一下|问一件事)[\s，,。:：]*/, '');
+    if (count === 1 && /^(?:还|那|有|剩|都)/.test(key)) {
+        const places = new Set(lastText.match(/厨房|冰箱|冷冻室|冷藏室|橱柜|储藏室|储物柜|食品柜|零食柜|餐桌|背包|家里/g));
+        if (places.size === 1) {
+            const followUp = [...places][0] + key.replace(/^那/, '');
+            if (foodQuery(followUp)) return {kind:'ask', text:followUp};
+        }
+    }
+    return question ? {kind:'ask', text:question} : {kind:'help'};
+}

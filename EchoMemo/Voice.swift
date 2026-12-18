@@ -13,6 +13,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     private let synth = AVSpeechSynthesizer()
     private var utterance: AVSpeechUtterance?
+    private var afterSpeech: (() -> Void)?
     private var recognizer: SFSpeechRecognizer?
     private var engine: AVAudioEngine?
     private var audioRequest: SFSpeechAudioBufferRecognitionRequest?
@@ -184,17 +185,19 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         problem = nil
     }
 
-    func speak(_ text: String) {
+    func speak(_ text: String, onFinish: (() -> Void)? = nil) {
         guard phase == .idle else { return }
         stopSpeaking()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
         self.utterance = utterance
+        afterSpeech = onFinish
         speaking = true
         synth.speak(utterance)
     }
 
     func stopSpeaking() {
+        afterSpeech = nil
         utterance = nil
         speaking = false
         synth.stopSpeaking(at: .immediate)
@@ -202,19 +205,22 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                                       didFinish utterance: AVSpeechUtterance) {
-        clearPlayback(ObjectIdentifier(utterance))
+        clearPlayback(ObjectIdentifier(utterance), finished: true)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                                       didCancel utterance: AVSpeechUtterance) {
-        clearPlayback(ObjectIdentifier(utterance))
+        clearPlayback(ObjectIdentifier(utterance), finished: false)
     }
 
-    private nonisolated func clearPlayback(_ id: ObjectIdentifier) {
+    private nonisolated func clearPlayback(_ id: ObjectIdentifier, finished: Bool) {
         Task { @MainActor in
             if let current = self.utterance, ObjectIdentifier(current) == id {
                 self.speaking = false
                 self.utterance = nil
+                let callback = self.afterSpeech
+                self.afterSpeech = nil
+                if finished { callback?() }
             }
         }
     }

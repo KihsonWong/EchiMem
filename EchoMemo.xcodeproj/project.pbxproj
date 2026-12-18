@@ -6,6 +6,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D2463D92103A4A34A8A3F38B /* Build Conversation.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = A3463D92103A4A34A8A3F38B;
+		};
 		FF8EA56D1A967F4A764BE720 /* Build SemanticSearch.swift */ = {
 			isa = PBXBuildFile;
 			fileRef = 1B5F22C42EB20B23337C1252;
@@ -51,6 +55,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A3463D92103A4A34A8A3F38B /* Conversation.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = "sourcecode.swift";
+			path = "Conversation.swift";
+			sourceTree = "<group>";
+		};
 		1B5F22C42EB20B23337C1252 /* SemanticSearch.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = "sourcecode.swift";
@@ -144,7 +154,7 @@
 		};
 		BE43E6CB923D920F641C164C /* App group */ = {
 			isa = PBXGroup;
-			children = (1B5F22C42EB20B23337C1252, 8077524DDB859C7998D739BD, 67BDF5213E2C6B44178AAD63, 4A4BFED257ACA9FF68E79A34, AF5B965B3A2F5D341B3E15DE, 2185830102EDA84AA443AF43, A7DE093B6D9573B447E0ECA0, 28AAD1477D5182D66D4B03B3, );
+			children = (A3463D92103A4A34A8A3F38B, 1B5F22C42EB20B23337C1252, 8077524DDB859C7998D739BD, 67BDF5213E2C6B44178AAD63, 4A4BFED257ACA9FF68E79A34, AF5B965B3A2F5D341B3E15DE, 2185830102EDA84AA443AF43, A7DE093B6D9573B447E0ECA0, 28AAD1477D5182D66D4B03B3, );
 			path = "EchoMemo";
 			sourceTree = "<group>";
 		};
@@ -236,7 +246,7 @@
 		7F9458A919FEC231112FA216 /* EchoMemo Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (FF8EA56D1A967F4A764BE720, 09CF32B27A07C957D6BC3C07, 384103190CF5443E17135DE1, 70FA6155B3DB9B3EBC37545A, 4C694332CD0D282277BD7EBC, );
+			files = (D2463D92103A4A34A8A3F38B, FF8EA56D1A967F4A764BE720, 09CF32B27A07C957D6BC3C07, 384103190CF5443E17135DE1, 70FA6155B3DB9B3EBC37545A, 4C694332CD0D282277BD7EBC, );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A2D1BDEBB3C667A255604B68 /* EchoMemoTests Sources */ = {
@@ -305,7 +315,7 @@
 				SUPPORTS_MACCATALYST = "NO";
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = "1.1.2";
+				MARKETING_VERSION = "1.2";
 				INFOPLIST_FILE = "EchoMemo/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "EchoMemo";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点麦克风后，随声记会听取你说的记录或问题，不保存录音。";
@@ -328,7 +338,7 @@
 				SUPPORTS_MACCATALYST = "NO";
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = "1.1.2";
+				MARKETING_VERSION = "1.2";
 				INFOPLIST_FILE = "EchoMemo/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "EchoMemo";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点麦克风后，随声记会听取你说的记录或问题，不保存录音。";

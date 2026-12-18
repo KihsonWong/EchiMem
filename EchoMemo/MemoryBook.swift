@@ -105,7 +105,14 @@ final class MemoryBook: ObservableObject {
 
     func remove(_ item: Memory) throws {
         try ensureReadable()
+        guard entries.contains(item) else { throw BookError.missing }
         try commit(entries.filter { $0.id != item.id })
+    }
+
+    func deletionMatches(_ query: String) throws -> [Memory] {
+        try ensureReadable()
+        // Never select a record based on a model's approximate suggestion.
+        return try lookup(query).0
     }
 
     func ask(_ input: String) async throws -> Answer {
@@ -123,11 +130,26 @@ final class MemoryBook: ObservableObject {
         return Answer(question: question, matches: current, approximate: !current.isEmpty)
     }
 
-    private func lookup(_ question: String) throws -> ([Memory], [Memory]) {
+    private func makeContext() throws -> JSContext {
         guard let url = Bundle.main.url(forResource: "Recall", withExtension: "js"),
               let source = try? String(contentsOf: url, encoding: .utf8),
               let context = JSContext() else { throw BookError.lookup }
         context.evaluateScript(source)
+        guard context.exception == nil else { throw BookError.lookup }
+        return context
+    }
+
+    func conversationTurn(_ input: String, state: String, references: [Memory]) throws -> (kind: String, text: String, index: Int) {
+        let context = try makeContext()
+        let args: [Any] = [input, state, references.count, references.first?.text ?? ""]
+        guard let function = context.objectForKeyedSubscript("conversationTurn"),
+              let result = function.call(withArguments: args)?.toDictionary(),
+              context.exception == nil, let kind = result["kind"] as? String else { throw BookError.lookup }
+        return (kind, result["text"] as? String ?? "", result["index"] as? Int ?? -1)
+    }
+
+    private func lookup(_ question: String) throws -> ([Memory], [Memory]) {
+        let context = try makeContext()
         // Pass the text as values only, never as part of executable source.
         let rows: [[String: Any]] = entries.map {
             ["text": $0.text, "time": $0.created.timeIntervalSince1970 * 1000]

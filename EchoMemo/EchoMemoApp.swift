@@ -59,6 +59,7 @@ private struct HomeView: View {
     @State private var pendingDeletion: Memory?
     @State private var message: String?
     @State private var showHelp = false
+    @State private var showConversation = false
     @State private var readAloud = true
     @State private var lastInput = ""
 
@@ -106,6 +107,7 @@ private struct HomeView: View {
         }
         .background(Color.paper.ignoresSafeArea())
         .sheet(isPresented: $showHelp) { HelpView() }
+        .sheet(isPresented: $showConversation) { ConversationView(readAloud: readAloud) }
         .sheet(item: $draft) { draft in
             EntryView(draft: draft) { text in
                 try submit(text, original: draft.original)
@@ -173,6 +175,13 @@ private struct HomeView: View {
 
     private var recorder: some View {
         VStack(spacing: 18) {
+            Button {
+                reset()
+                showConversation = true
+            } label: {
+                Label("连续对话", systemImage: "bubble.left.and.bubble.right.fill")
+                    .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+            }.buttonStyle(.borderedProminent).disabled(busy)
             HStack(spacing: 0) {
                 ForEach(Mode.allCases) { option in
                     Button {
@@ -448,6 +457,7 @@ private struct HelpView: View {
                     LabeledContent("EchoMemo 版本", value: versionLabel)
                 }
                 Section("语音记事") {
+                    Text("点“连续对话”再点“开始语音对话”。先说“记一下，厨房有两袋泡面”，等回答后问“还有什么吃的”。说“删除刚才那条”，核对原文后说“确认删除”或“取消”。对话期间会继续听下一句，说“结束对话”即可停止。")
                     Text("选“记一件事”，点麦克风说一句话。停顿约两秒半或点停止后会自动保存。每次最多录入 55 秒。")
                     Text("点记录右上角的“…”可以修改识别错误、朗读或删除。")
                 }

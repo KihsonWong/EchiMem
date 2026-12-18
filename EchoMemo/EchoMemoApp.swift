@@ -434,9 +434,19 @@ private struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var status = SemanticSearch.Status.checking
     @State private var downloading = false
+
+    private var versionLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
+        return "\(version)（构建 \(build)）"
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    LabeledContent("EchoMemo 版本", value: versionLabel)
+                }
                 Section("语音记事") {
                     Text("选“记一件事”，点麦克风说一句话。停顿约两秒半或点停止后会自动保存。每次最多录入 55 秒。")
                     Text("点记录右上角的“…”可以修改识别错误、朗读或删除。")

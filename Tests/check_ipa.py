@@ -1,5 +1,6 @@
 """Verify the packaged display name, Chinese alias, intent metadata and search engine."""
 import json
+import os
 import plistlib
 import sys
 from pathlib import Path
@@ -11,6 +12,12 @@ def check(path):
         root = 'Payload/EchoMemo.app/'
         info = plistlib.loads(package.read(root + 'Info.plist'))
         assert info['CFBundleDisplayName'] == 'EchoMemo', 'Unexpected display name'
+        version = info['CFBundleShortVersionString']
+        build = info['CFBundleVersion']
+        assert version and build, 'Missing version or build number'
+        if os.environ.get('GITHUB_RUN_NUMBER'):
+            assert build == os.environ['GITHUB_RUN_NUMBER'], 'Unexpected build number'
+        print(f'EchoMemo 版本 {version}（构建 {build}）')
         aliases = [entry['INAlternativeAppName'] for entry in info.get('INAlternativeAppNames', [])]
         assert '随声记' in aliases, 'Missing Chinese Siri alias'
         metadata = root + 'Metadata.appintents/'

@@ -138,3 +138,47 @@ for (const [q, text] of [
     ['这个周五的安排是什么', '周五有会议'], ['我们什么时候去医院复查', '周五去医院复诊'],
     ['周六去哪儿吃饭', '周六在西湖边吃晚饭'], ['我周五跟小王几点开会', '周五和小王下午三点见面开会']
 ]) test('省略和语序 · ' + q, () => assert.deepEqual(Array.from(recall(q, [note(text)], now)), [0]));
+
+const pantry = [
+    note('厨房还有两袋方便面和3袋螺蛳粉', 2),
+    note('冰箱里有三个苹果和两盒牛奶'),
+    note('厨房水池下面放着洗洁精'),
+    note('一盒饼干放在厨房的柜子里', 1),
+    note('厨房有一台面包机和两个方便面碗'),
+    note('厨房的 Wi-Fi 密码是苹果12345'),
+    note('厨房放了三瓶可乐'),
+    note('厨房昨天还有一包挂面', 24)
+];
+for (const [q, expected] of [
+    ['厨房还有什么吃的？', [3,0,7]], ['厨房里还剩下哪些食物', [3,0,7]],
+    ['厨房里有啥能吃的东西？', [3,0,7]], ['帮我看看厨房还有没有吃的', [3,0,7]],
+    ['还有什么吃的在厨房？', [3,0,7]], ['今天厨房还有什么可以吃的', [3,0]],
+    ['厨房里还有什么零食', [3]], ['厨房还有什么喝的', [6]],
+    ['冰箱里有哪些水果？', [1]], ['冰箱还有啥饮料？', [1]],
+    ['厨房还有哪些水果', []], ['厨房还有方便面吗', [0]],
+    ['厨房的洗洁精放在哪了', [2]]
+]) test('按地点找食物 · ' + q, () => assert.deepEqual(Array.from(recall(q, pantry, now)), expected));
+
+for (const food of ['方便面', '螺蛳粉', '泡面', '鸡蛋', '速冻水饺', '西红柿', '吐司']) {
+    test('离线识别食物 · ' + food, () => {
+        assert.deepEqual(Array.from(recall('厨房还有什么吃的', [note(`厨房有一些${food}`)], now)), [0]);
+    });
+}
+
+test('按地点找食物时语义候选也要检查地点和隐私', () => {
+    const texts = ['厨房有一袋新口味的特产', '卧室有一袋薯片', '厨房的密码是苹果', '厨房有洗洁精'];
+    const result = plan('厨房还有什么吃的', texts.map(text => note(text)), now);
+    assert.deepEqual(Array.from(result.indices), []);
+    assert.deepEqual(Array.from(result.candidates), [0]);
+});
+
+test('厨房没有水果时不把其他类别交给模型猜', () => {
+    const result = plan('厨房有哪些水果', pantry, now);
+    assert.deepEqual(Array.from(result.candidates), []);
+});
+
+test('包含多种食物和数量的记录在没有语义模型时直接命中', () => {
+    const result = plan('厨房还有什么吃的', [note('厨房还有两袋方便面和3袋螺蛳粉')], now);
+    assert.deepEqual(Array.from(result.indices), [0]);
+    assert.deepEqual(Array.from(result.candidates), []);
+});

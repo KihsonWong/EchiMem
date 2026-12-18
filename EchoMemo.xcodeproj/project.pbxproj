@@ -305,7 +305,7 @@
 				SUPPORTS_MACCATALYST = "NO";
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = "1.1.1";
+				MARKETING_VERSION = "1.1.2";
 				INFOPLIST_FILE = "EchoMemo/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "EchoMemo";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点麦克风后，随声记会听取你说的记录或问题，不保存录音。";
@@ -328,7 +328,7 @@
 				SUPPORTS_MACCATALYST = "NO";
 				ASSETCATALOG_COMPILER_APPICON_NAME = "AppIcon";
 				CURRENT_PROJECT_VERSION = 1;
-				MARKETING_VERSION = "1.1.1";
+				MARKETING_VERSION = "1.1.2";
 				INFOPLIST_FILE = "EchoMemo/Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = "EchoMemo";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点麦克风后，随声记会听取你说的记录或问题，不保存录音。";

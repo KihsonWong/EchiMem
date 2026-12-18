@@ -4,6 +4,43 @@ function recall(question, notes, now) {
     return recallPlan(question, notes, now).indices;
 }
 
+// Recognize stock questions, keeping the place separate from the item category.
+// Only broaden a category question, never a request for a specific item or a preference.
+function foodQuery(subject) {
+    const query = subject.replace(/^(?:请问|请|帮我|查一下|看看|我想知道|现在|我家|在)+/, '')
+        .replace(/[吗呢呀啊了？]+$/, '');
+    const placePattern = /在?(厨房|冰箱|冷冻室|冷藏室|橱柜|储藏室|储物柜|食品柜|零食柜|餐桌|背包|家里)(?:里面?|中|上面?)?/;
+    const place = query.match(placePattern);
+    if (!place) return null;
+    const category = query.replace(placePattern, '')
+        .replace(/^(?:还有没有|有没有|还|都|有|剩下|剩|放着|放了|什么|些|哪些|啥|点|能|可以|好|可|了|的)+/, '')
+        .replace(/的东西$|的$/, '');
+    const groups = {
+        水果: /水果|苹果|香蕉|橙子|橘子|桔子|葡萄|草莓|西瓜|芒果|蓝莓|猕猴桃|火龙果|榴莲|雪梨|桃子|柚子/,
+        零食: /零食|小吃|点心|饼干|薯片|坚果|花生|瓜子|巧克力|糖果|果冻|蛋糕|冰淇淋|雪糕|辣条|牛肉干/,
+        饮料: /喝的|饮料|饮品|牛奶|酸奶|豆浆|可乐|雪碧|果汁|汽水|矿泉水|苏打水|咖啡|奶茶|绿茶|红茶|啤酒/,
+        主食: /主食|方便面|泡面|速食面|挂面|面条|意面|拉面|螺[蛳丝]粉|米粉|米线|大米|米饭|面粉|馒头|包子|饺子|水饺|馄饨|汤圆|面包|吐司|燕麦|披萨|三明治/,
+        蔬菜: /蔬菜|青菜|白菜|菠菜|生菜|西红柿|番茄|土豆|黄瓜|胡萝卜|西兰花|洋葱|蘑菇|茄子|豆角|玉米/
+    };
+    const food = /吃的|食物|食品|食材|鸡蛋|鸭蛋|豆腐|火腿|香肠|鸡肉|鸡翅|鸡腿|牛肉|猪肉|羊肉|排骨|鱼肉|虾仁|罐头/;
+    const all = /^(?:吃|食物|食品|食材)$/.test(category);
+    const group = /^(?:喝|饮品)$/.test(category) ? groups.饮料 : groups[category];
+    if (!all && !(group instanceof RegExp)) return null;
+    const solids = [food, groups.主食, groups.水果, groups.零食, groups.蔬菜];
+    return {
+        place: place[1],
+        classify(text) {
+            // Remove compound names for appliances and containers before classifying.
+            const items = text.replace(/(?:食品|食物|水果|零食|饮料|蔬菜|食材|面包|豆浆|咖啡|方便面|泡面|牛奶|苹果)(?:机|刀|盒|袋|柜|碗|杯|瓶|盘|篮|手机|电脑|充电器)/g, '');
+            const edible = solids.some(pattern => pattern.test(items));
+            if (all ? edible : group.test(items)) return 'match';
+            // A different category or a kitchen appliance is not a useful fallback.
+            if (edible || groups.饮料.test(items) || items !== text) return 'skip';
+            return /[一二两三四五六七八九十几\d][袋盒罐包瓶份斤颗枚块]|食材/.test(items) ? 'candidate' : 'skip';
+        }
+    };
+}
+
 // The native app may run a local language model on the filtered candidates when
 // no rule matches. Dates, personal identifiers and sensitive fields stay strict.
 function recallPlan(question, notes, now) {
@@ -57,6 +94,7 @@ function recallPlan(question, notes, now) {
     const period = q.match(periodPattern)?.[0];
     const aboutRecording = /记下|记过|记了|记的|记录|说过|说了|说的|告诉过/.test(q);
     const subject = q.replace(datePattern, '').replace(periodPattern, '');
+    const inventory = foodQuery(subject);
     const overview = /^(请|帮我|我|你|都|还|最近|刚才|刚刚|上次|最后一条|之前|的|是|给我|看看|回顾|有|需要|要|做|记住|记下|记过|记得|记录|记|说过|说|了|些|什么|哪些|啥|内容|事情|事儿|事|办|安排|计划|吗|呢|啊)+$/.test(subject);
     const list = overview && (dated || /最近|最后一条|刚才|刚刚|上次|记|说/.test(q));
     const latest = list && /刚才|刚刚|上次|最后一条/.test(q);
@@ -142,13 +180,21 @@ function recallPlan(question, notes, now) {
     // Exclude common sensitive fields from semantic fallback.
     const allowRelated = !list && key.length >= 2 && key.length <= 80 &&
         !/密码|号码|电话|邮箱|验证码|取件码|身份证|生日|银行卡|钥匙扣|[0-9]|欠|借|不喜欢/.test(key);
+    const sensitive = /密码|验证码|取件码|电话|邮箱|身份证|银行|卡号|账号|\d{5,}/;
 
     notes.forEach((note, index) => {
         const text = clean(note.text);
         if (!matchesDay(note, text) || !eligible(text)) return;
+        if (inventory) {
+            if (!text.includes(inventory.place) || sensitive.test(text)) return;
+            const kind = inventory.classify(text);
+            if (kind === 'match') hits.push({index, relevance: 1, time: note.time});
+            else if (allowRelated && kind === 'candidate') candidates.push(index);
+            return;
+        }
         const relevance = score(text);
         if (relevance) hits.push({index, relevance, time: note.time});
-        else if (allowRelated && !/密码|验证码|取件码|电话|邮箱|身份证|银行|卡号|账号|\d{5,}/.test(text)) {
+        else if (allowRelated && !sensitive.test(text)) {
             candidates.push(index);
         }
     });

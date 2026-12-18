@@ -14,6 +14,7 @@ function foodQuery(subject) {
     if (!place) return null;
     const category = query.replace(placePattern, '')
         .replace(/^(?:还有没有|有没有|还|都|有|剩下|剩|放着|放了|什么|些|哪些|啥|点|能|可以|好|可|了|的)+/, '')
+        .replace(/^([吃喝])(?:点|些)?(?:什么|啥|哪些)$/, '$1')
         .replace(/的东西$|的$/, '');
     const groups = {
         水果: /水果|苹果|香蕉|橙子|橘子|桔子|葡萄|草莓|西瓜|芒果|蓝莓|猕猴桃|火龙果|榴莲|雪梨|桃子|柚子/,

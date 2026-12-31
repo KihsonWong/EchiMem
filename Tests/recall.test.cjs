@@ -382,3 +382,25 @@ test('连续对话购物清单需确认，不影响库存', () => {
     }
     assert.equal(propose('喝了一盒牛奶',-1,'',['待购：2盒牛奶']).kind,'hint');
 });
+
+test('零库存不列入食物，具体余量仍可查询', () => {
+    const rows = [note('厨房还有0袋方便面和5袋螺蛳粉')];
+    assert.doesNotMatch(plan('厨房还有什么吃的',rows,now).summary,/方便面/);
+    assert.match(plan('方便面还有几袋',rows,now).summary,/0袋/);
+    assert.match(plan('厨房还有什么吃的',[note('厨房有零袋方便面')],now).summary,/零/);
+});
+test('跨地点寻找有余量的食材并排除非家庭库存', () => {
+    const rows = ['厨房有零袋泡面和5袋螺蛳粉','冰箱有三个鸡蛋和两根火腿肠','办公室有一盒饼干','待购：厨房有两包薯片'].map(s=>note(s));
+    const answer = plan('我饿了，家里有啥能凑合吃一顿的',rows,now);
+    assert.deepEqual(Array.from(answer.indices),[0,1]);
+    assert.match(answer.summary,/螺蛳粉5袋.*鸡蛋3个.*火腿肠2根/);
+    assert.doesNotMatch(answer.summary,/泡面|办公室|薯片/);
+    assert.equal(plan('火腿肠还剩几根',rows,now).summary,'按记录，冰箱火腿肠还剩2根。');
+    assert.equal(propose('吃了一根火腿肠',-1,'',rows.map(r=>r.text)).text,'冰箱有三个鸡蛋和1根火腿肠');
+});
+test('只改日程文字不会改变明天的含义，最近更新仍按编辑时间', () => {
+    const rows = [{text:'明天上午九点去看牙',time:now,eventBase:note('',24).time}];
+    assert.deepEqual(Array.from(plan('今天有什么安排',rows,now).indices),[0]);
+    assert.deepEqual(Array.from(plan('明天有什么安排',rows,now).indices),[]);
+    assert.deepEqual(Array.from(plan('汇总今天的记录',rows,now).indices),[0]);
+});

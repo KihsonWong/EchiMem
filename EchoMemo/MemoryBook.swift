@@ -18,6 +18,21 @@ struct Memory: Codable, Identifiable, Equatable, Sendable {
 
     var currentDate: Date { edited ?? created }
 
+    // Keep relative days anchored to the revision that introduced the expression.
+    var eventBase: Date {
+        func relative(_ text: String) -> String? {
+            guard let range = text.range(of: "前天|昨天|今天|明天|后天|[昨今明][早晚]", options: .regularExpression) else { return nil }
+            return String(text[range])
+        }
+        guard let marker = relative(text) else { return created }
+        var base = currentDate
+        for revision in history ?? [] {
+            guard relative(revision.text) == marker else { return base }
+            base = revision.date
+        }
+        return created
+    }
+
     var timestamp: String {
         Self.timestamp(currentDate)
     }
@@ -211,7 +226,7 @@ final class MemoryBook: ObservableObject {
         let context = try makeContext()
         // Pass the text as values only, never as part of executable source.
         let rows: [[String: Any]] = entries.map {
-            ["text": $0.text, "time": $0.currentDate.timeIntervalSince1970 * 1000]
+            ["text": $0.text, "time": $0.currentDate.timeIntervalSince1970 * 1000, "eventBase": $0.eventBase.timeIntervalSince1970 * 1000]
         }
         guard let function = context.objectForKeyedSubscript("recallPlan"),
               let result = function.call(withArguments: [question, rows, Date().timeIntervalSince1970 * 1000]),

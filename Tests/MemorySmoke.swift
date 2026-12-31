@@ -93,6 +93,12 @@ struct MemorySmoke {
             } catch is BackupError {}
         }
         precondition(MemoryBook(file: otherFile).entries == snapshot)
+        let yesterday = Date().addingTimeInterval(-86400)
+        var appointment = Memory(id: UUID(), text: "明天上午九点去看牙", created: yesterday, edited: Date(),
+                                 history: [.init(text: "明天去看牙", date: yesterday)])
+        precondition(appointment.eventBase == yesterday)
+        appointment.text = "后天去看牙"
+        precondition(appointment.eventBase == appointment.edited)
         try checkDirectModels()
         try await checkManagement()
         print("Natural statements, backup round trip, conflicts, malformed input and stale import passed")

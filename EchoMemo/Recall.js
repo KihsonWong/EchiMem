@@ -37,7 +37,7 @@ function foodQuery(subject) {
             if (all ? edible : group.test(items)) return 'match';
             // A different category or a kitchen appliance is not a useful fallback.
             if (edible || groups.饮料.test(items) || items !== text) return 'skip';
-            return /[一二两三四五六七八九十几\d][袋盒罐包瓶份斤颗枚块提排听]|食材/.test(items) ? 'candidate' : 'skip';
+            return /[一二两三四五六七八九十几\d][袋盒罐包瓶份斤颗枚块提排听根片把双套台盘碗克筒串捆]|食材/.test(items) ? 'candidate' : 'skip';
         }
     };
 }
@@ -118,6 +118,8 @@ function recallPlan(question, notes, now) {
         const titles = indices.slice(0,10).map(i => notes[i].text.slice(3));
         return {indices, candidates:[], summary:indices.length ? `待购${indices.length}项，` + titles.join('、') + (indices.length > 10 ? '等。' : '。') : '购物清单里没有待购项。'};
     }
+    const meal = mealOverview(q, notes);
+    if (meal) return meal;
     const stock = quantityAnswer(question, notes);
     if (stock) return stock;
     const target = dates(q, now, new Date(now).getFullYear())[0];
@@ -176,7 +178,7 @@ function recallPlan(question, notes, now) {
         if (period && !text.includes(period) && !(['上午', '早上'].includes(period) && /上午|早上/.test(text))) return false;
         if (!dated) return true;
         if (Number.isNaN(target)) return false;
-        const events = dates(text, note.time, new Date(target).getFullYear());
+        const events = dates(text, note.eventBase ?? note.time, new Date(target).getFullYear());
         if (events.length) return events.includes(target);
         return !list && day(note.time) === target;
     }
@@ -286,7 +288,7 @@ function conversationTurn(input, state, count, lastText = '', records = [], curr
         if (current >= 0 && locationFact(records[current])) return {kind:'repeat', index:current};
         return {kind:'hint', text:'请说出要找的物品名称。'};
     }
-    if (count === 1 && /^(?:那|现在|它|还|一共|总共|有|剩下|剩)*(?:多少|几)[袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听]?[了呢啊呀]*$/.test(key)) {
+    if (count === 1 && /^(?:那|现在|它|还|一共|总共|有|剩下|剩)*(?:多少|几)[袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听根片把双套台盘碗克筒串捆]?[了呢啊呀]*$/.test(key)) {
         const items = quantityItems(lastText).filter(item => !focus || item.name === focus);
         if (items.length === 1) {
             const item = items[0];
@@ -382,7 +384,7 @@ function factAction(raw, records, current, explicit) {
 
 // Quantities are read from the current text each time. Offsets refer to the
 // original string so a proposal only replaces the number, preserving other items.
-const amountPattern = /([0-9０-９]+|[零一二两三四五六七八九十]+)\s*([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听])/g;
+const amountPattern = /([0-9０-９]+|[零一二两三四五六七八九十]+)\s*([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听根片把双套台盘碗克筒串捆])/g;
 const placePattern = /厨房|冰箱|冷冻室|冷藏室|橱柜|储藏室|储物柜|食品柜|零食柜|餐桌|背包|家里|客厅|卧室|办公室|仓库|书房/g;
 function integerAmount(value) {
     const s = value.normalize('NFKC').replace(/两/g, '二');
@@ -422,7 +424,7 @@ function quantityItems(text) {
 function quantityAnswer(input, notes) {
     const q = input.normalize('NFKC').replace(/[\s，,。?？!！]/g, '')
         .replace(/^(?:请问|我想知道|帮我看看|我家|现在|目前)+/, '').replace(/[了呢啊呀]+$/, '');
-    const amount = q.match(/(?:还剩下?|还有|有|剩下?|剩余|共计|一共)?(?:多少|几)([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听]?)/);
+    const amount = q.match(/(?:还剩下?|还有|有|剩下?|剩余|共计|一共)?(?:多少|几)([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听根片把双套台盘碗克筒串捆]?)/);
     if (!amount) return null;
     const place = q.match(placePattern)?.[0] || '';
     const name = q.replace(amount[0], '').replace(place, '').replace(/^(?:里|的|在|还有|还|有|剩下|剩|一共|现在)+/, '').replace(/(?:还|一共|现在|目前)$/, '');
@@ -597,9 +599,38 @@ function inventoryOverview(inventory, indices, notes) {
             if (seen.get(id) === balance) continue;
             if (seen.has(id)) conflict = true;
             seen.set(id,balance);
-            lines.push(item.name + balance);
+            if (item.value > 0) lines.push(item.name + balance);
         }
     }
     const warning = conflict ? '有同一物品的数量不一致，请核对原文。' : '';
+    if (!lines.length) return `${inventory.place}里这类物品的记录余量都为零。`;
     return warning + `按${indices.length}条记录，${inventory.place}相关内容有` + lines.slice(0,8).join('、') + (lines.length>8 ? '等。' : '。');
+}
+
+
+function mealOverview(q, notes) {
+    if (!/饿了|凑合吃|能做什么饭|可以做什么菜|能吃点什么|吃点啥好/.test(q) ||
+        /不饿|没饿|想买|外卖|推荐餐厅|过敏|不能吃|忌口|喜欢|明天|昨天|以前|上次/.test(q)) return null;
+    const locations = q.match(placePattern) || [];
+    const places = locations.length && !locations.includes('家里') ? locations :
+        ['厨房','冰箱','冷冻室','冷藏室','橱柜','储藏室','食品柜','零食柜','餐桌','家里'];
+    const classify = foodQuery('厨房有什么吃的').classify;
+    const indices = [], foods = new Map();
+    let conflict = false;
+    notes.forEach((note,i) => {
+        for (const item of quantityItems(note.text)) {
+            if (!places.includes(item.place) || classify(item.name) !== 'match') continue;
+            const key = item.place + ':' + itemKey(item.name);
+            const previous = foods.get(key);
+            if (previous && (previous.value !== item.value || previous.unit !== item.unit)) conflict = true;
+            foods.set(key,item);
+            if (indices[indices.length-1] !== i) indices.push(i);
+        }
+    });
+    if (!indices.length) return null;
+    const available = [...foods.values()].filter(item => item.value > 0);
+    const list = available.slice(0,8).map(item => `${item.place}的${item.name}${item.value}${item.unit}`).join('、');
+    const summary = conflict ? '有同一种食材的余量不一致，请先核对库存。' :
+        list ? `按库存记录，有${list}${available.length > 8 ? '等' : ''}。` : '找到的食材记录余量都是零。';
+    return {indices,candidates:[],summary};
 }

@@ -18,7 +18,7 @@ struct ConversationView: View {
     @State private var lines: [Line] = []
     @State private var stage = Stage.normal
     @State private var references: [Memory] = []
-    @State private var modelSaveSnapshot: [Memory]?
+    @State private var saveSnapshot: [Memory]?
     @State private var proposedText: String?
     @State private var focus = ""
     @State private var deadline: Date?
@@ -124,7 +124,7 @@ struct ConversationView: View {
         references = []
         focus = ""
         proposedText = nil
-        modelSaveSnapshot = nil
+        saveSnapshot = nil
         deadline = nil
     }
 
@@ -209,6 +209,7 @@ struct ConversationView: View {
         case "suggest":
             clearSelection()
             stage = .create
+            saveSnapshot = book.entries
             proposedText = action.text
             deadline = Date().addingTimeInterval(90)
             return "要记下这件事吗？\n\(action.text)\n请说“确认保存”或“取消”。"
@@ -217,13 +218,7 @@ struct ConversationView: View {
                 clearSelection()
                 return "确认已过期，请重新说一遍。"
             }
-            if let modelSaveSnapshot {
-                guard book.entries == modelSaveSnapshot else { throw BookError.changed }
-                return try remember(proposedText)
-            }
-            // A shortcut can add a related record while the prompt is open.
-            let check = try book.conversationTurn(proposedText, state: "normal", references: [], focus: "")
-            guard check.kind == "suggest", check.text == proposedText else { throw BookError.changed }
+            guard let saveSnapshot, book.entries == saveSnapshot else { throw BookError.changed }
             return try remember(proposedText)
         case "preview":
             guard book.entries.indices.contains(action.index) else { throw BookError.changed }
@@ -289,7 +284,8 @@ struct ConversationView: View {
 
     private func remember(_ text: String) throws -> String {
         clearSelection()
-        if let existing = book.entries.first(where: { $0.text == text }) {
+        let relative = text.range(of: "今天|明天|后天|明早|明晚|今晚|昨天|前天|这周|下周", options: .regularExpression) != nil
+        if let existing = book.entries.first(where: { $0.text == text && (!relative || Calendar.current.isDateInToday($0.currentDate)) }) {
             references = [existing]
             return "已经有相同的记录，未重复保存。"
         }
@@ -304,10 +300,13 @@ struct ConversationView: View {
         guard config.enabled, ModelPrivacy.allowed(input) else { return fallback }
         let snapshot = book.entries
         let candidates = config.shareCandidates ? try book.llmCandidates(for: input, related: local?.matches ?? []) : []
+        let report = input.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
+        if report && candidates.isEmpty { return fallback }
         do {
             let action = try await LLMClient.shared.interpret(message: input, candidates: candidates, configuration: config)
             try Task.checkCancellation()
             guard config == ai.configuration, snapshot == book.entries else { return "记录或设置有变化，请重新提问。" }
+            if report && !["query", "summarize", "clarify"].contains(action.intent) { return fallback }
             if local == nil && action.intent != "delete" { return fallback }
             let target = candidates.first { $0.id.uuidString == action.targetMemoryID }
             let proposed = action.proposedText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -316,7 +315,7 @@ struct ConversationView: View {
                 guard action.confidence >= 0.8, action.requiresConfirmation, ModelPrivacy.allowed(proposed) else { return fallback }
                 clearSelection()
                 stage = .create
-                modelSaveSnapshot = snapshot
+                saveSnapshot = snapshot
                 proposedText = proposed
                 deadline = Date().addingTimeInterval(90)
                 return "模型建议保存，\(proposed)\n请说“确认保存”或“取消”。"
@@ -329,7 +328,8 @@ struct ConversationView: View {
                 return confirm(target)
             case "query", "summarize":
                 guard !candidates.isEmpty, !action.reply.isEmpty else { return fallback }
-                return "模型参考了\(candidates.count)条记录，请核对。\n" + action.reply
+                let sources = candidates.prefix(3).map { "\($0.timestamp)  \($0.text.prefix(80))" }
+                return "模型收到\(candidates.count)条候选记录，请核对。\n" + action.reply + "\n候选原文摘录\n" + sources.joined(separator: "\n")
             case "clarify":
                 return "模型想确认，" + action.reply
             default: return fallback

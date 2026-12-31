@@ -317,3 +317,36 @@ test('我的护照与家人的护照分开查找', () => {
     assert.equal(propose('护照在书房还是卧室', 0,'',facts).kind, 'ask');
     assert.equal(propose('现在护照在保险柜里', 0,'',facts).index, 0);
 });
+
+test('采购提取人物、日期、数量和地点，消耗不改写采购量', () => {
+    const first = turn('今天媳妇又买了两提牛奶放冰箱了','normal',0,'',[],-1,'',now);
+    assert.equal(first.kind,'suggest');
+    assert.equal(first.text,'冰箱有2提牛奶\n最近补货：2026年12月15日媳妇买了两提牛奶');
+    const rest = propose('喝了一提牛奶',-1,'',[first.text]);
+    assert.equal(rest.text,first.text.replace('有2提','有1提'));
+    const add = turn('妈妈买了三提牛奶，放进冰箱里了。','normal',0,'',[rest.text],-1,'',now);
+    assert.equal(add.kind,'preview');
+    assert.equal(add.text,'冰箱有4提牛奶\n最近补货：2026年12月15日妈妈买了三提牛奶');
+    assert.equal(plan('牛奶还剩几提',[note(add.text)],now).summary,'按记录，冰箱牛奶还剩4提。');
+    assert.deepEqual(Array.from(plan('今天妈妈买了什么',[note(add.text)],now).indices),[0]);
+});
+test('补货需要明确地点和唯一的同单位目标', () => {
+    const input = '今天老婆买了三提牛奶放在冰箱里了';
+    for (const rows of [['冰箱有3箱牛奶'],['冰箱有2提牛奶','冰箱有1提牛奶']]) assert.equal(propose(input,-1,'',rows).kind,'hint');
+    for (const s of [input+'吗', '明天准备买三提牛奶放冰箱','没买两提牛奶放冰箱']) assert.ok(!['preview','suggest'].includes(propose(s).kind));
+});
+test('按自然日汇总本周和最近七天，并按主题限定原文', () => {
+    const rows = [note('厨房有三袋螺蛳粉'),note('护照放在书房',24),note('明天跟小王开会',150),note('上周的记录',155)];
+    const week = plan('帮我总结一下最近一周的记录',rows,now);
+    assert.deepEqual(Array.from(week.indices),[0,1,2]);
+    assert.match(week.summary,/库存1条、物品位置1条、日程1条/);
+    assert.deepEqual(Array.from(plan('总结本周',rows,now).indices),[0,1]);
+    assert.deepEqual(Array.from(plan('汇总昨天的记录',rows,now).indices),[1]);
+    assert.deepEqual(Array.from(plan('总结最近一周的库存',rows,now).indices),[0]);
+    assert.deepEqual(Array.from(plan('概括今天的会议',rows,now).indices),[]);
+});
+test('日程陈述先确认，疑问和否定不写入', () => {
+    assert.equal(propose('明天下午三点跟小王开会').kind,'suggest');
+    assert.equal(propose('明天去看牙吗').kind,'ask');
+    assert.equal(propose('明天不去看牙').kind,'ask');
+});

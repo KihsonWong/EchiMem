@@ -151,13 +151,13 @@ final class MemoryBook: ObservableObject {
         let summary = question.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
         let chars = Array(question.filter { $0.isLetter || $0.isNumber })
         let pairs = Set(zip(chars, chars.dropFirst()).map { String([$0.0, $0.1]) })
-        let pool = summary ? entries : lookup.candidates
+        let pool = summary ? [] : lookup.candidates
         let scored = pool.enumerated().compactMap { index, item -> (Memory, Int, Int)? in
             let score = pairs.reduce(0) { $0 + (item.text.contains($1) ? 1 : 0) }
-            return score > 0 || summary ? (item, score, index) : nil
+            return score > 0 ? (item, score, index) : nil
         }.sorted { $0.1 == $1.1 ? $0.2 < $1.2 : $0.1 > $1.1 }
         var seen = Set<UUID>()
-        let ordered = lookup.matches + related + scored.map { $0.0 }
+        let ordered = lookup.matches + (summary ? [] : related + scored.map { $0.0 })
         return Array(ordered.lazy.filter { item in
             ModelPrivacy.allowed(item.text) && seen.insert(item.id).inserted
         }.prefix(8))
@@ -191,7 +191,7 @@ final class MemoryBook: ObservableObject {
         try ensureReadable()
         let context = try makeContext()
         let current = references.count == 1 ? entries.firstIndex(of: references[0]) : nil
-        let args: [Any] = [input, state, references.count, references.first?.text ?? "", entries.map(\.text), current ?? -1, focus]
+        let args: [Any] = [input, state, references.count, references.first?.text ?? "", entries.map(\.text), current ?? -1, focus, Date().timeIntervalSince1970 * 1000]
         guard let function = context.objectForKeyedSubscript("conversationTurn"),
               let result = function.call(withArguments: args)?.toDictionary(),
               context.exception == nil, let kind = result["kind"] as? String else { throw BookError.lookup }

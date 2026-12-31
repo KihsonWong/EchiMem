@@ -37,7 +37,7 @@ function foodQuery(subject) {
             if (all ? edible : group.test(items)) return 'match';
             // A different category or a kitchen appliance is not a useful fallback.
             if (edible || groups.饮料.test(items) || items !== text) return 'skip';
-            return /[一二两三四五六七八九十几\d][袋盒罐包瓶份斤颗枚块]|食材/.test(items) ? 'candidate' : 'skip';
+            return /[一二两三四五六七八九十几\d][袋盒罐包瓶份斤颗枚块提排听]|食材/.test(items) ? 'candidate' : 'skip';
         }
     };
 }
@@ -90,6 +90,29 @@ function recallPlan(question, notes, now) {
     }
     const q = clean(question);
     if (!q) return empty;
+    // Resolve reporting periods against local midnights, not a rolling 24h.
+    const report = q.match(/^(?:请|帮我|给我|我想|我|麻烦你)*(总结|概括|汇总|回顾|整理)(?:一下|下)?(.*)$/);
+    if (report) {
+        const range = report[2].match(/最近一周|最近七天|最近7天|过去一周|近七天|近7天|这周|本周|前天|昨天|今天|最近/);
+        const period = range?.[0] || '';
+        const start = period in offsets ? day(now, offsets[period]) : /本周|这周/.test(period) ?
+            day(now, -((new Date(now).getDay()+6)%7)) : period ? day(now,-6) : -Infinity;
+        const end = period in offsets ? day(now, offsets[period]+1) : day(now,1);
+        const topic = report[2].replace(period, '').replace(/我|记了什么|记录|记忆|记下|记过|内容|的|事项|事情|关于|所有|全部/g, '');
+        const indices = notes.map((_,i) => i).filter(i => {
+            const row = notes[i];
+            return row.time >= start && row.time < end && (!topic || clean(row.text).includes(topic) || memoryCategory(row.text) === topic);
+        }).sort((a,b) => notes[b].time - notes[a].time);
+        if (!indices.length) return empty;
+        const counts = new Map();
+        for (const i of indices) {
+            const label = memoryCategory(notes[i].text);
+            counts.set(label,(counts.get(label) || 0)+1);
+        }
+        const stats = Array.from(counts, ([name,n]) => `${name}${n}条`).join('、');
+        const excerpts = indices.slice(0,3).map(i => notes[i].text.slice(0,100)).join('；');
+        return {indices, candidates:[], summary:`共${indices.length}条，${stats}。${indices.length > 3 ? '最近三条，' : ''}${excerpts}`};
+    }
     const stock = quantityAnswer(question, notes);
     if (stock) return stock;
     const target = dates(q, now, new Date(now).getFullYear())[0];
@@ -210,7 +233,7 @@ function recallPlan(question, notes, now) {
 
 // One turn of the foreground conversation. The native side keeps the actual
 // records, rechecks their identity and expires pending confirmations.
-function conversationTurn(input, state, count, lastText = '', records = [], current = -1, focus = '') {
+function conversationTurn(input, state, count, lastText = '', records = [], current = -1, focus = '', now = Date.now()) {
     const raw = input.trim();
     const key = raw.normalize('NFKC').replace(/[\s\p{P}]/gu, '');
     if (/^(结束对话|退出对话|停止对话|结束聊天|再见)$/.test(key)) return {kind:'end'};
@@ -232,6 +255,8 @@ function conversationTurn(input, state, count, lastText = '', records = [], curr
         if (!save[1].replace(/[\s\p{P}]/gu, '')) return {kind:'help'};
         return factAction(save[1], records, current, true) || {kind:'save', text:save[1]};
     }
+    const purchase = purchaseAction(raw, records, now);
+    if (purchase) return purchase;
     const change = changeRequest(raw, records, current, focus);
     if (change) return change;
     const deletion = key.match(/^(?:请)?(?:帮我|给我)?把?(.+?)(?:删掉|删除|删了)$/) ||
@@ -252,7 +277,7 @@ function conversationTurn(input, state, count, lastText = '', records = [], curr
         if (current >= 0 && locationFact(records[current])) return {kind:'repeat', index:current};
         return {kind:'hint', text:'请说出要找的物品名称。'};
     }
-    if (count === 1 && /^(?:那|现在|它|还|一共|总共|有|剩下|剩)*(?:多少|几)[袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯]?[了呢啊呀]*$/.test(key)) {
+    if (count === 1 && /^(?:那|现在|它|还|一共|总共|有|剩下|剩)*(?:多少|几)[袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听]?[了呢啊呀]*$/.test(key)) {
         const items = quantityItems(lastText).filter(item => !focus || item.name === focus);
         if (items.length === 1) {
             const item = items[0];
@@ -293,6 +318,10 @@ function factAction(raw, records, current, explicit) {
     if (/[?？]|吗|呢|哪里|什么|几袋|多少|有无|有没有|是不是|能否|请问|想知道|提醒我|查一下|帮我查|记不记得|还记得|还是|对不对/.test(text)) return null;
     const fresh = value => explicit ? {kind:'save', text:value} : {kind:'suggest', text:value};
     const ambiguous = {kind:'hint', text:'找到多条相关记录，暂未修改。请先查出一条，或从记录菜单中编辑。'};
+    if (eventStatement(text)) {
+        const index = records.findIndex(r => r === text && !/今天|明天|后天|明早|明晚|今晚/.test(text));
+        return index < 0 ? fresh(text) : {kind:'known', index};
+    }
     const location = locationFact(text);
     if (location) {
         const pronoun = /^(它|这个|那个|这件东西|那件东西)$/.test(location.name);
@@ -344,7 +373,7 @@ function factAction(raw, records, current, explicit) {
 
 // Quantities are read from the current text each time. Offsets refer to the
 // original string so a proposal only replaces the number, preserving other items.
-const amountPattern = /([0-9０-９]+|[零一二两三四五六七八九十]+)\s*([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯])/g;
+const amountPattern = /([0-9０-９]+|[零一二两三四五六七八九十]+)\s*([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听])/g;
 const placePattern = /厨房|冰箱|冷冻室|冷藏室|橱柜|储藏室|储物柜|食品柜|零食柜|餐桌|背包|家里|客厅|卧室|办公室|仓库|书房/g;
 function integerAmount(value) {
     const s = value.normalize('NFKC').replace(/两/g, '二');
@@ -358,6 +387,7 @@ function itemKey(name) {
     return name.replace(/螺丝粉/g, '螺蛳粉').replace(/^(泡面|速食面)$/, '方便面');
 }
 function quantityItems(text) {
+    text = text.split('\n最近补货：')[0];
     if (/密码|验证码|电话|邮箱|身份证|银行卡|取件码|账号|\d{5,}|[?？]|吃了|吃掉|买了|喝了|用掉|打算|准备|计划|需要|记得|没有|欠|借/.test(text)) return [];
     const places = new Set(text.match(placePattern));
     if (places.size > 1) return [];
@@ -382,7 +412,7 @@ function quantityItems(text) {
 function quantityAnswer(input, notes) {
     const q = input.normalize('NFKC').replace(/[\s，,。?？!！]/g, '')
         .replace(/^(?:请问|我想知道|帮我看看|我家|现在|目前)+/, '').replace(/[了呢啊呀]+$/, '');
-    const amount = q.match(/(?:还剩下?|还有|有|剩下?|剩余|共计|一共)?(?:多少|几)([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯]?)/);
+    const amount = q.match(/(?:还剩下?|还有|有|剩下?|剩余|共计|一共)?(?:多少|几)([袋包瓶盒罐个颗枚块斤份支卷箱桶本张条件只杯提排听]?)/);
     if (!amount) return null;
     const place = q.match(placePattern)?.[0] || '';
     const name = q.replace(amount[0], '').replace(place, '').replace(/^(?:里|的|在|还有|还|有|剩下|剩|一共|现在)+/, '').replace(/(?:还|一共|现在|目前)$/, '');
@@ -468,4 +498,41 @@ function adjustQuantity(operation, tail, subject, records, current, focus) {
     const original = records[index];
     return {kind:'preview', index, focus:item.name,
         text:original.slice(0, item.start) + value + original.slice(item.start + item.length)};
+}
+
+// A dated purchase is evidence for a stock change. Keep it separate from the
+// editable balance so that later usage cannot rewrite the amount purchased.
+function purchaseAction(raw, records, now) {
+    const value = raw.normalize('NFKC').replace(/[\s,，]/g, '').replace(/[。!！]+$/, '');
+    const match = value.match(/^(今天|刚才|刚刚)?(媳妇|妻子|太太|老婆|老公|妈妈|爸爸|我|[小老][王李陈张刘赵])?(?:又|刚刚|刚)?买(?:回来|回)?了(.+?)放(?:进|在|到)?了?(.+?)(?:里|里面)?了?$/);
+    if (!match || match[4].match(placePattern)?.[0] !== match[4]) return null;
+    const [, , who, detail, place] = match;
+    const amounts = Array.from(detail.matchAll(amountPattern));
+    if (amounts.length !== 1 || amounts[0].index !== 0) return null;
+    const [quantity, number, unit] = amounts[0];
+    const name = detail.slice(quantity.length);
+    if (!/^[\p{Script=Han}A-Za-z]{1,12}$/u.test(name) || /和|或|没|不|吗|哪|什么|剩|还|多少/.test(name)) return null;
+    const amount = integerAmount(number);
+    if (!(amount > 0)) return null;
+    const date = new Date(now);
+    const evidence = `\n最近补货：${date.getFullYear()}年${date.getMonth()+1}月${date.getDate()}日${who || ''}买了${detail}`;
+    const exists = records.some(r => quantityItems(r).some(i => i.place === place && itemKey(i.name) === itemKey(name)));
+    if (!exists) return {kind:'suggest', text:`${place}有${amount}${unit}${name}${evidence}`};
+    const action = adjustQuantity('add', detail, place, records, -1, '');
+    if (action.kind === 'preview') action.text = action.text.split('\n最近补货：')[0] + evidence;
+    return action;
+}
+
+function eventStatement(text) {
+    if (/什么|怎么|多少|哪|几点|谁|吗|呢|吧|[?？]|是不是|不|没|可能|好像|如果|记得|提醒我|取消|查一下|帮我/.test(text)) return false;
+    return /^(?:今天|明天|后天|明早|明晚|今晚|(?:下|这)?(?:周|星期)[一二三四五六日天]|\d{1,2}月\d{1,2}[日号])/.test(text) &&
+        /开会|见面|取快递|看牙|体检|复查|复诊|吃饭|吃晚饭|出差|约了|去.{2,}|打疫苗|面试|上课|接孩子/.test(text);
+}
+
+function memoryCategory(text) {
+    if (quantityItems(text).some(i => i.place)) return '库存';
+    if (locationFact(text)) return '物品位置';
+    if (eventStatement(text) || /会议|预约|日程|生日/.test(text)) return '日程';
+    if (/联系人|电话|邮箱|喜欢|妈妈|爸爸|老婆|媳妇|老公/.test(text)) return '人物';
+    return '其他';
 }

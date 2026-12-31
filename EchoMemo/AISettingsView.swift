@@ -17,7 +17,12 @@ struct AISettingsView: View {
             Section("你的模型服务器") {
                 TextField("HTTPS 地址", text: $settings.endpoint)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                SecureField("网关令牌（必填，至少 24 字节）", text: $settings.clientToken)
+                SecureField("网关令牌（必填，至少 24 字节）", text: Binding(
+                    get: { settings.clientToken }, set: { value in
+                        if value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("sk-") {
+                            message = "请使用独立的网关令牌。已拒绝保存模型密钥。"
+                        } else { settings.clientToken = value }
+                    }))
                 Text("先填写网关地址，例如 https://example.com/v1/memory/interpret。修改地址会清空令牌并关闭模型。OpenAI API Key 只放在后端环境变量中，不要填到这里。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Button(testing ? "正在测试…" : "测试服务器连接") {

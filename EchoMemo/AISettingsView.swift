@@ -73,6 +73,13 @@ struct AISettingsView: View {
         if !settings.apiKey.isEmpty {
             Button("清除 API Key", role: .destructive) { settings.enabled = false; settings.apiKey = "" }
         }
+        if !settings.tested.isEmpty {
+            Menu("切换最近测试通过的模型") {
+                ForEach(settings.tested, id: \.self) { item in
+                    Button("\(item.name) · \(item.route.title)\(item.stream ? "（流式）" : "")") { settings.select(item) }
+                }
+            }
+        }
         LabeledContent("模型") {
             TextField("模型名称", text: $settings.model).multilineTextAlignment(.trailing)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -84,7 +91,7 @@ struct AISettingsView: View {
             }
         }
         if settings.route == .responses { Toggle("流式 Responses", isOn: $settings.stream) }
-        Text("根地址会自动补上 /v1。若服务商要求流式请求，请开启流式 Responses。模型列表不可用时可直接填写名称并测试。")
+        Text("同一服务的模型共用上面的 Key，切换模型无需重新输入。根地址会自动补上 /v1。若服务商要求流式请求，请开启流式 Responses。模型列表不可用时可直接填写名称并测试。")
             .font(.footnote).foregroundStyle(.secondary)
     }
 
@@ -113,6 +120,7 @@ struct AISettingsView: View {
                     message = "已获取模型列表，请从列表中选择，或直接填写模型名称。"
                 } else {
                     try await LLMClient.shared.health(configuration: config)
+                    settings.recordTest(config)
                     message = config.route == .gateway ? "已连通网关，尚未调用模型。" : "测试通过，模型已返回随声记可以解析的结果。"
                 }
             } catch {

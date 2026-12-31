@@ -13,7 +13,7 @@ enum ModelPrivacy {
     }
 }
 
-enum ModelRoute: String, Sendable, CaseIterable {
+enum ModelRoute: String, Sendable, CaseIterable, Codable {
     case responses, chat, gateway
     var title: String {
         switch self {
@@ -32,6 +32,27 @@ struct LLMConfiguration: Sendable, Equatable {
     var route: ModelRoute = .gateway
     var model: String = ""
     var stream = false
+}
+
+// Store successful model selections independently of the shared server key.
+struct TestedModel: Codable, Hashable {
+    let name: String
+    let route: ModelRoute
+    let stream: Bool
+
+    init(_ config: LLMConfiguration) {
+        name = config.model
+        route = config.route
+        stream = config.route == .responses && config.stream
+    }
+
+    func applying(to config: LLMConfiguration) -> LLMConfiguration {
+        var copy = config
+        copy.model = name
+        copy.route = route
+        copy.stream = stream
+        return copy
+    }
 }
 
 struct LLMCandidate: Codable, Sendable {
@@ -74,8 +95,12 @@ final class LLMSettings: ObservableObject {
             enabled = false
             shareCandidates = false
             apiKey = ""
+            tested = []
         }
         defaults.set(directURL, forKey: Keys.directURL)
+    } }
+    @Published private(set) var tested: [TestedModel] { didSet {
+        defaults.set(try? JSONEncoder().encode(tested), forKey: Keys.tested)
     } }
     @Published var model: String { didSet { defaults.set(model, forKey: Keys.model) } }
     @Published var stream: Bool { didSet { defaults.set(stream, forKey: Keys.stream) } }
@@ -97,6 +122,7 @@ final class LLMSettings: ObservableObject {
         static let shareCandidates = "EchoMemo.llm.shareCandidates"
         static let directURL = "EchoMemo.llm.directURL"
         static let route = "EchoMemo.llm.route"
+        static let tested = "EchoMemo.llm.testedModels"
         static let model = "EchoMemo.llm.model"
         static let stream = "EchoMemo.llm.stream"
     }
@@ -111,6 +137,7 @@ final class LLMSettings: ObservableObject {
         let preset = Bundle.main.object(forInfoDictionaryKey: "EchoMemoProviderURL") as? String ?? ""
         let address = defaults.string(forKey: Keys.directURL) ?? preset
         directURL = address
+        tested = (try? JSONDecoder().decode([TestedModel].self, from: defaults.data(forKey: Keys.tested) ?? Data())) ?? []
         model = defaults.string(forKey: Keys.model) ?? "gpt-6.2-sol"
         stream = defaults.bool(forKey: Keys.stream)
         let configured = savedRoute != nil || active == .gateway
@@ -120,6 +147,20 @@ final class LLMSettings: ObservableObject {
         let saved = KeychainSecret.get(account: "direct-key").components(separatedBy: "\n")
         apiKey = saved.count == 2 && saved[0] == address ? saved[1] : ""
         defaults.set(active.rawValue, forKey: Keys.route)
+    }
+
+    func recordTest(_ config: LLMConfiguration) {
+        guard config.route != .gateway, config == configuration else { return }
+        let item = TestedModel(config)
+        tested = [item] + Array(tested.filter { $0 != item }.prefix(9))
+    }
+
+    func select(_ item: TestedModel) {
+        guard route != .gateway, item.route != .gateway, tested.contains(item) else { return }
+        let selection = item.applying(to: configuration)
+        route = selection.route
+        model = selection.model
+        stream = selection.stream
     }
 
     var configuration: LLMConfiguration {
@@ -232,7 +273,12 @@ struct LLMClient {
                 else { body["max_output_tokens"] = 1600 }
             } else {
                 body["messages"] = [["role": "system", "content": instructions], user]
-                body["max_completion_tokens"] = 1600
+                // Some multi-provider proxies pass Chat parameters through verbatim.
+                if config.model.lowercased().contains("deepseek") {
+                    body["max_tokens"] = 1600
+                } else {
+                    body["max_completion_tokens"] = 1600
+                }
             }
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }

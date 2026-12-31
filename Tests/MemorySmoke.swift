@@ -165,6 +165,19 @@ struct MemorySmoke {
         for url in ["http://example.org", base + "?key=fake", base + "#test", "https://test@example.org"] {
             precondition((try? LLMClient.destination(config(url))) == nil)
         }
+        let gpt = config(base)
+        var other = config(base, .chat)
+        other.model = "vendor/deepseek-example"
+        let selection = TestedModel(other)
+        let switched = selection.applying(to: gpt)
+        let saved = try JSONEncoder().encode(selection)
+        precondition(!String(decoding: saved, as: UTF8.self).contains(key))
+        let back = TestedModel(gpt).applying(to: switched)
+        precondition(switched == other && back == gpt)
+        let alternate = try LLMClient.request(message: nil, candidates: [], configuration: switched)
+        let chatBody = try JSONSerialization.jsonObject(with: alternate.httpBody!) as! [String: Any]
+        precondition(alternate.url?.host == "example.org" && alternate.value(forHTTPHeaderField: "Authorization") == "Bearer " + key)
+        precondition(chatBody["model"] as? String == other.model && chatBody["max_tokens"] as? Int == 1600)
         let disabled = config(base, share: true, enabled: false)
         precondition((try? LLMClient.request(message: "测试", candidates: [], configuration: disabled)) == nil)
         precondition((try? LLMClient.request(message: "电话", candidates: [], configuration: config(base))) == nil)

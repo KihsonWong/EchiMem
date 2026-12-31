@@ -12,11 +12,13 @@ jobs:
   build:
     # Opt in per push with [build-ipa] on the tip commit, or run from the Actions tab.
     if: github.event_name == 'workflow_dispatch' || github.event.created == true || contains(github.event.head_commit.message, '[build-ipa]')
-    runs-on: macos-26
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
+          # Pin the pre-redesign release when explicitly rebuilding 1.8.
+          ref: ${{ contains(github.event.head_commit.message, '[build-1.8]') && 'bb5bd42fbc98649c6bfec4ff393bbe922ad741aa' || github.sha }}
           persist-credentials: false
       - name: Test local recall
         run: node Tests/recall.test.cjs

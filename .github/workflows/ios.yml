@@ -9,13 +9,16 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  test:
     # Opt in per push with [build-ipa] on the tip commit, or run from the Actions tab.
     if: github.event_name == 'workflow_dispatch' || github.event.created == true || contains(github.event.head_commit.message, '[build-ipa]')
-    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 26
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      revision: ${{ steps.checkout.outputs.commit }}
     steps:
       - uses: actions/checkout@v6
+        id: checkout
         with:
           # Pin the pre-redesign release when explicitly rebuilding 1.8.
           ref: ${{ contains(github.event.head_commit.message, '[build-1.8]') && 'bb5bd42fbc98649c6bfec4ff393bbe922ad741aa' || github.sha }}
@@ -27,6 +30,15 @@ jobs:
           node --check server/src/server.mjs
           node --check server/src/policy.mjs
           node --test server/test/*.test.mjs
+  build:
+    needs: test
+    runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.test.outputs.revision }}
+          persist-credentials: false
       - name: Compile for iPhone
         shell: bash
         run: |

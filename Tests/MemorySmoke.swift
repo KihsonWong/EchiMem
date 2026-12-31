@@ -270,7 +270,8 @@ struct MemorySmoke {
         config.shareContext = true
         let contextual = try requestBody()
         precondition(contextual.contains("有三个") && !contextual.contains("过期") && !contextual.contains("秘密"))
-        config.shareCandidates = false
+        config = LLMConfiguration(endpoint: config.endpoint, clientToken: config.clientToken, enabled: true,
+                                  shareCandidates: false, route: .responses, model: "fixture", shareContext: true)
         let noShare = try requestBody()
         precondition(!noShare.contains("有三个"))
         precondition(LLMClient.totalTokens(Data(#"{"usage":{"total_tokens":42}}"#.utf8)) == 42)

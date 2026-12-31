@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { gateway } from '../src/server.mjs';
+const env = {OPENAI_MODEL:'fixture',OPENAI_API_KEY:'fixture',ECHO_MEMO_CLIENT_TOKEN:'test-only-not-a-real-token'};
+test('refuse anonymous setup',()=>assert.throws(()=>gateway({...env,ECHO_MEMO_CLIENT_TOKEN:''})));
+test('authenticated gateway with simulated Responses output',async t=>{
+  let called=0, action={intent:'save',confidence:0.95,proposedText:'书房有两张椅子',reply:'请核对',requiresConfirmation:false};
+  const server=gateway(env,async (_, options)=>{
+    const body=JSON.parse(options.body);
+    assert.equal(body.store,false);
+    assert.equal(body.text.format.strict,true);
+    const input=JSON.parse(body.input);
+    assert.equal(input.candidateMemories.length,1);
+    assert.equal(input.recentConversation,undefined);
+    called++;
+    return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify(action)}]}]});
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>server.close());
+  const base=`http://127.0.0.1:${server.address().port}`;
+  const headers={Authorization:`Bearer ${env.ECHO_MEMO_CLIENT_TOKEN}`};
+  const query=(message='帮忙记录椅子')=>fetch(base+'/v1/memory/interpret',{headers,method:'POST',body:JSON.stringify({message,recentConversation:['private'],candidateMemories:['椅子在门口','取件码12345','a@b.com','138 1234 5678'].map((text,i)=>({text,id:String(i),timestamp:'test'}))})});
+  assert.equal((await fetch(base+'/health')).status,401);
+  assert.equal((await fetch(base+'/health',{headers})).status,200);
+  assert.equal((await query('我的密 码')).status,400);assert.equal(called,0);
+  assert.equal((await (await query()).json()).requiresConfirmation,true);
+  action={...action,intent:'update',targetMemoryID:'1'};
+  assert.equal((await query()).status,502);
+  action.targetMemoryID='0';assert.equal((await query()).status,200);
+});

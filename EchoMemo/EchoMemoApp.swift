@@ -506,6 +506,9 @@ private struct HelpView: View {
             List {
                 Section {
                     LabeledContent("EchoMemo 版本", value: versionLabel)
+                    NavigationLink { AISettingsView() } label: {
+                        Label("大语言模型", systemImage: "sparkles")
+                    }
                     NavigationLink { BackupView() } label: {
                         Label("备份与恢复", systemImage: "externaldrive")
                     }

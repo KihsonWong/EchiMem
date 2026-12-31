@@ -144,6 +144,25 @@ final class MemoryBook: ObservableObject {
         return try lookup(query).matches
     }
 
+    func llmCandidates(for question: String, related: [Memory] = []) throws -> [Memory] {
+        try ensureReadable()
+        guard ModelPrivacy.allowed(question) else { return [] }
+        let lookup = try lookup(question)
+        let summary = question.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
+        let chars = Array(question.filter { $0.isLetter || $0.isNumber })
+        let pairs = Set(zip(chars, chars.dropFirst()).map { String([$0.0, $0.1]) })
+        let pool = summary ? entries : lookup.candidates
+        let scored = pool.enumerated().compactMap { index, item -> (Memory, Int, Int)? in
+            let score = pairs.reduce(0) { $0 + (item.text.contains($1) ? 1 : 0) }
+            return score > 0 || summary ? (item, score, index) : nil
+        }.sorted { $0.1 == $1.1 ? $0.2 < $1.2 : $0.1 > $1.1 }
+        var seen = Set<UUID>()
+        let ordered = lookup.matches + related + scored.map { $0.0 }
+        return Array(ordered.lazy.filter { item in
+            ModelPrivacy.allowed(item.text) && seen.insert(item.id).inserted
+        }.prefix(8))
+    }
+
     func ask(_ input: String) async throws -> Answer {
         let question = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { throw BookError.empty }

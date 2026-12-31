@@ -14,9 +14,11 @@ struct ConversationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = Voice()
     @ObservedObject private var book = MemoryBook.shared
+    @ObservedObject private var ai = LLMSettings.shared
     @State private var lines: [Line] = []
     @State private var stage = Stage.normal
     @State private var references: [Memory] = []
+    @State private var modelSaveSnapshot: [Memory]?
     @State private var proposedText: String?
     @State private var focus = ""
     @State private var deadline: Date?
@@ -122,6 +124,7 @@ struct ConversationView: View {
         references = []
         focus = ""
         proposedText = nil
+        modelSaveSnapshot = nil
         deadline = nil
     }
 
@@ -214,6 +217,10 @@ struct ConversationView: View {
                 clearSelection()
                 return "确认已过期，请重新说一遍。"
             }
+            if let modelSaveSnapshot {
+                guard book.entries == modelSaveSnapshot else { throw BookError.changed }
+                return try remember(proposedText)
+            }
             // A shortcut can add a related record while the prompt is open.
             let check = try book.conversationTurn(proposedText, state: "normal", references: [], focus: "")
             guard check.kind == "suggest", check.text == proposedText else { throw BookError.changed }
@@ -259,9 +266,13 @@ struct ConversationView: View {
                 references = Array(answer.matches.prefix(3))
                 focus = answer.focus ?? ""
             }
-            return answer.spoken
+            let summarize = text.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
+            if !summarize && !answer.approximate && !answer.matches.isEmpty { return answer.spoken }
+            return try await modelFallback(text, local: answer)
         case "find":
-            return choose(try book.deletionMatches(action.text))
+            let matches = try book.deletionMatches(action.text)
+            if !matches.isEmpty { return choose(matches) }
+            return try await modelFallback(text, local: nil)
         case "choose":
             return choose(references)
         case "select":
@@ -285,5 +296,47 @@ struct ConversationView: View {
         let item = try book.save(text)
         references = [item]
         return "已记下，\(item.text)"
+    }
+
+    private func modelFallback(_ input: String, local: Answer?) async throws -> String {
+        let fallback = local?.spoken ?? "没有找到对应记录，请换个说法。"
+        let config = ai.configuration
+        guard config.enabled, ModelPrivacy.allowed(input) else { return fallback }
+        let snapshot = book.entries
+        let candidates = config.shareCandidates ? try book.llmCandidates(for: input, related: local?.matches ?? []) : []
+        do {
+            let action = try await LLMClient.shared.interpret(message: input, candidates: candidates, configuration: config)
+            try Task.checkCancellation()
+            guard config == ai.configuration, snapshot == book.entries else { return "记录或设置有变化，请重新提问。" }
+            if local == nil && action.intent != "delete" { return fallback }
+            let target = candidates.first { $0.id.uuidString == action.targetMemoryID }
+            let proposed = action.proposedText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            switch action.intent {
+            case "save":
+                guard action.confidence >= 0.8, action.requiresConfirmation, ModelPrivacy.allowed(proposed) else { return fallback }
+                clearSelection()
+                stage = .create
+                modelSaveSnapshot = snapshot
+                proposedText = proposed
+                deadline = Date().addingTimeInterval(90)
+                return "模型建议保存，\(proposed)\n请说“确认保存”或“取消”。"
+            case "update":
+                guard action.confidence >= 0.8, action.requiresConfirmation, let target, ModelPrivacy.allowed(proposed) else { return fallback }
+                return "模型建议修改。" + preview(target, text: proposed)
+            case "delete":
+                guard input.contains("删") || input.contains("忘掉"), action.confidence >= 0.9,
+                      action.requiresConfirmation, let target else { return fallback }
+                return confirm(target)
+            case "query", "summarize":
+                guard !candidates.isEmpty, !action.reply.isEmpty else { return fallback }
+                return "模型参考了\(candidates.count)条记录，请核对。\n" + action.reply
+            case "clarify":
+                return "模型想确认，" + action.reply
+            default: return fallback
+            }
+        } catch {
+            try Task.checkCancellation()
+            return "模型暂时不可用。" + fallback
+        }
     }
 }

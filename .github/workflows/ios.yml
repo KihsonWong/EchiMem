@@ -20,6 +20,11 @@ jobs:
           persist-credentials: false
       - name: Test local recall
         run: node Tests/recall.test.cjs
+      - name: Test model gateway policy
+        run: |
+          node --check server/src/server.mjs
+          node --check server/src/policy.mjs
+          node --test server/test/*.test.mjs
       - name: Compile for iPhone
         shell: bash
         run: |
@@ -51,7 +56,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/MemorySmoke"
           cp EchoMemo/Recall.js "$RUNNER_TEMP/MemorySmoke/"
           MACOSX_DEPLOYMENT_TARGET=15.0 xcrun --sdk macosx swiftc -parse-as-library \
-            EchoMemo/MemoryBook.swift EchoMemo/SemanticSearch.swift Tests/MemorySmoke.swift \
+            EchoMemo/LLMClient.swift EchoMemo/MemoryBook.swift EchoMemo/SemanticSearch.swift Tests/MemorySmoke.swift \
             -o "$RUNNER_TEMP/MemorySmoke/check"
           "$RUNNER_TEMP/MemorySmoke/check"
       - uses: actions/upload-artifact@v7

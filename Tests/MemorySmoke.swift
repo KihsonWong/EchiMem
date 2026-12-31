@@ -37,6 +37,13 @@ struct MemorySmoke {
         let passport = try restored.save(natural.text)
         let move = try restored.conversationTurn("它换到保险柜里了", state: "normal", references: [passport], focus: "")
         precondition(move.kind == "preview" && move.index == 0 && move.text == "护照放在保险柜里")
+        let config = LLMConfiguration(endpoint: URL(string: "https://example.org/v1/memory/interpret"), clientToken: "test-only-not-a-real-token", enabled: true, shareCandidates: false)
+        let request = try LLMClient.request(message: "测试", candidates: [passport], configuration: config)
+        let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+        precondition(body["recentConversation"] == nil && (body["candidateMemories"] as? [Any])?.isEmpty == true)
+        precondition(!ModelPrivacy.allowed("密 码") && !ModelPrivacy.allowed("138 1234 5678") && !ModelPrivacy.allowed("a@b.com"))
+        let health = try LLMClient.request(message: nil, candidates: [], configuration: config)
+        precondition(health.url?.path == "/health")
         let backup = try restored.backupData()
         let otherFile = FileManager.default.temporaryDirectory.appending(path: "echo-\(UUID()).json")
         let other = MemoryBook(file: otherFile)

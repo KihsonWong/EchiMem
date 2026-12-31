@@ -5,44 +5,119 @@ struct AISettingsView: View {
     @ObservedObject private var settings = LLMSettings.shared
     @State private var testing = false
     @State private var message: String?
+    @State private var models: [String] = []
+    @State private var testPrompt = false
+    private var direct: Bool { settings.route != .gateway }
+    private var destination: URL? { try? LLMClient.destination(settings.configuration) }
+    private var ready: Bool {
+        destination != nil && !settings.configuration.clientToken.isEmpty && (!direct || !settings.configuration.model.isEmpty)
+    }
 
     var body: some View {
         Form {
-            Section("开关") {
-                Toggle("连续对话启用模型", isOn: $settings.enabled)
-                Toggle("允许发送候选记忆", isOn: $settings.shareCandidates)
-                Text("本地规则优先。未明确命中或请求总结时可使用模型。关闭候选记忆后，模型只能理解新句子，不能根据你的历史记录回答。")
-                    .font(.footnote).foregroundStyle(.secondary)
+            Section {
+                Picker("接入方式", selection: $settings.route) {
+                    ForEach(ModelRoute.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if direct { directFields } else { gatewayFields }
+                if settings.storageError {
+                    Text("钥匙串写入失败，请重新输入或清除密钥。离开前请确认保存正常。")
+                        .foregroundStyle(.red)
+                }
+            } footer: {
+                Text("切换接入方式会关闭模型和记忆分享。修改地址还会清空对应密钥。密钥保存在本机钥匙串中。")
             }
-            Section("你的模型服务器") {
-                TextField("HTTPS 地址", text: $settings.endpoint)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                SecureField("网关令牌（必填，至少 24 字节）", text: Binding(
-                    get: { settings.clientToken }, set: { value in
-                        if value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("sk-") {
-                            message = "请使用独立的网关令牌。已拒绝保存模型密钥。"
-                        } else { settings.clientToken = value }
-                    }))
-                Text("先填写网关地址，例如 https://example.com/v1/memory/interpret。修改地址会清空令牌并关闭模型。OpenAI API Key 只放在后端环境变量中，不要填到这里。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Button(testing ? "正在测试…" : "测试服务器连接") {
-                    testing = true
-                    message = nil
-                    Task {
-                        do {
-                            try await LLMClient.shared.health(configuration: settings.configuration)
-                            message = "已连通网关，尚未调用模型。"
-                        } catch { message = error.localizedDescription }
-                        testing = false
-                    }
-                }.disabled(testing || settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Section {
+                if let destination {
+                    Text(destination.absoluteString).font(.caption.monospaced()).textSelection(.enabled)
+                } else {
+                    Text("请检查 HTTPS 地址和接口格式。").foregroundStyle(.secondary)
+                }
+                Button(direct ? "测试模型响应" : "测试网关连接") {
+                    if direct { testPrompt = true } else { runCheck(list: false) }
+                }.disabled(!ready)
+                if testing { ProgressView("正在连接…") }
+                if let message { Text(message).textSelection(.enabled) }
+            } header: { Text("实际请求地址") }
+            Section {
+                Toggle("连续对话启用模型", isOn: $settings.enabled).disabled(!ready && !settings.enabled)
+                Toggle("允许发送候选记忆", isOn: $settings.shareCandidates)
+            } footer: {
+                Text("本地优先。未明确命中或请求总结时，可向所选服务发送当前句子。开启分享后还会发送最多 8 条候选原文、时间和编号，不含历史版本或对话历史。关闭分享时，模型无法根据既有记录回答。")
             }
             Section("隐私和费用") {
-                Text("开启后，当前句子会在需要时发给网关和模型。可选分享最多 8 条记录，不发送对话历史。常见敏感词过滤可能漏判，请勿输入私密内容。模型返回的是建议，保存、修改和删除仍需手机确认。")
-                Text("请求会产生模型服务费用。网络不可用或服务器出错时，EchoMemo 自动继续使用本机检索。")
+                Text("请核对收件域名，只使用你信任的服务。直连时服务商会收到密钥和请求内容，可能保留日志并收取费用。建议使用独立限额密钥。敏感词过滤可能漏判，请勿输入隐私信息。")
+                Text("模型建议的保存、修改和删除需要手机确认。网络异常或返回格式有误时，继续使用本机检索。")
             }
-            if let message { Section { Text(message).textSelection(.enabled) } }
         }
+        .disabled(testing)
         .navigationTitle("大语言模型")
+        .onChange(of: settings.configuration) { old, new in
+            if old.endpoint != new.endpoint || old.clientToken != new.clientToken || old.route != new.route { models = [] }
+            if old.endpoint != new.endpoint || old.clientToken != new.clientToken || old.route != new.route || old.model != new.model || old.stream != new.stream { message = nil }
+        }
+        .alert("发送一次测试请求？", isPresented: $testPrompt) {
+            Button("取消", role: .cancel) {}
+            Button("测试") { runCheck(list: false) }
+        } message: {
+            Text("将向 \(destination?.host ?? "") 发送密钥和固定测试句，调用 \(settings.model)。不发送个人记忆。此次调用可能收费。")
+        }
+    }
+
+    @ViewBuilder private var directFields: some View {
+        TextField("HTTPS 地址，如 https://example.com", text: $settings.directURL)
+            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+        SecureField("第三方 API Key", text: Binding(get: { settings.apiKey }, set: {
+            settings.apiKey = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        })).textInputAutocapitalization(.never).autocorrectionDisabled()
+        if !settings.apiKey.isEmpty {
+            Button("清除 API Key", role: .destructive) { settings.enabled = false; settings.apiKey = "" }
+        }
+        LabeledContent("模型") {
+            TextField("模型名称", text: $settings.model).multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+        }
+        Button("获取可用模型") { runCheck(list: true) }.disabled(destination == nil || settings.apiKey.isEmpty)
+        if !models.isEmpty {
+            Menu("从 \(models.count) 个模型中选择") {
+                ForEach(models, id: \.self) { model in Button(model) { settings.model = model } }
+            }
+        }
+        if settings.route == .responses { Toggle("流式 Responses", isOn: $settings.stream) }
+        Text("根地址会自动补上 /v1。若服务商要求流式请求，请开启流式 Responses。模型列表不可用时可直接填写名称并测试。")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var gatewayFields: some View {
+        TextField("HTTPS 网关地址", text: $settings.endpoint)
+            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+        SecureField("网关独立令牌（至少 24 字节）", text: Binding(
+            get: { settings.clientToken }, set: { value in
+                let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if token.lowercased().hasPrefix("sk-") { message = "请切换到直连模式填写模型密钥。" }
+                else { settings.clientToken = token }
+            })).textInputAutocapitalization(.never).autocorrectionDisabled()
+        Text("适用于 1.6 的自建网关，地址以 /v1/memory/interpret 结尾。网关令牌和直连密钥分开保存。")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+
+    private func runCheck(list: Bool) {
+        let config = settings.configuration
+        testing = true
+        message = nil
+        Task {
+            defer { testing = false }
+            do {
+                if list {
+                    models = try await LLMClient.shared.models(configuration: config)
+                    message = "已获取模型列表，请从列表中选择，或直接填写模型名称。"
+                } else {
+                    try await LLMClient.shared.health(configuration: config)
+                    message = config.route == .gateway ? "已连通网关，尚未调用模型。" : "测试通过，模型已返回随声记可以解析的结果。"
+                }
+            } catch {
+                message = error.localizedDescription + (list ? " 可直接填写模型名称并测试。" : "")
+            }
+        }
     }
 }

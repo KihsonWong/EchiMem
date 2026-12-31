@@ -93,6 +93,7 @@ struct MemorySmoke {
             } catch is BackupError {}
         }
         precondition(MemoryBook(file: otherFile).entries == snapshot)
+        try checkDirectModels()
         try await checkManagement()
         print("Natural statements, backup round trip, conflicts, malformed input and stale import passed")
         print("Legacy records, JSCore, quantity recall, stale updates, history and restore passed")
@@ -141,5 +142,66 @@ struct MemorySmoke {
             preconditionFailure("Stale local state accepted")
         } catch BookError.changed {}
         print("Shopping, conflict detection, coordinated file access and both sync directions passed")
+    }
+
+    static func checkDirectModels() throws {
+        let key = "test-only-model-credential"
+        func config(_ address: String, _ route: ModelRoute = .responses, share: Bool = false, enabled: Bool = true) -> LLMConfiguration {
+            LLMConfiguration(endpoint: URL(string: address), clientToken: key, enabled: enabled,
+                             shareCandidates: share, route: route, model: "gpt-6.2-sol")
+        }
+        let base = "https://example.org"
+        let example = Memory(id: UUID(), text: "冰箱有三盒牛奶", created: Date())
+        let sensitive = Memory(id: UUID(), text: "我的密码是保密的", created: Date())
+        for address in [base, base + "/", base + "/v1/", base + "/v1", base + "/v1/chat/completions", base + "/v1/responses"] {
+            let route = config(address)
+            let path = try LLMClient.destination(route)
+            let list = try LLMClient.destination(route, models: true)
+            let chat = try LLMClient.destination(config(address, .chat))
+            precondition(path.absoluteString == base + "/v1/responses" && list.path == "/v1/models" && chat.path == "/v1/chat/completions")
+        }
+        let prefix = try LLMClient.destination(config(base + "/openai/v1/"))
+        precondition(prefix.path == "/openai/v1/responses")
+        for url in ["http://example.org", base + "?key=fake", base + "#test", "https://test@example.org"] {
+            precondition((try? LLMClient.destination(config(url))) == nil)
+        }
+        let disabled = config(base, share: true, enabled: false)
+        precondition((try? LLMClient.request(message: "测试", candidates: [], configuration: disabled)) == nil)
+        precondition((try? LLMClient.request(message: "电话", candidates: [], configuration: config(base))) == nil)
+        let check = try LLMClient.request(message: nil, candidates: [example], configuration: disabled)
+        let checkText = String(decoding: check.httpBody!, as: UTF8.self)
+        precondition(checkText.contains("连接测试") && !checkText.contains(example.text) && !checkText.contains(key))
+        for route in [ModelRoute.responses, .chat] {
+            for share in [true, false] {
+                let request = try LLMClient.request(message: "我想喝什么", candidates: [sensitive] + Array(repeating: example, count: 10), configuration: config(base, route, share: share))
+                precondition(request.httpMethod == "POST" && request.value(forHTTPHeaderField: "Authorization") == "Bearer " + key)
+                let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+                precondition(body["model"] as? String == "gpt-6.2-sol" && body["store"] as? Bool == false)
+                let list = body[route == .chat ? "messages" : "input"] as! [[String: String]]
+                let input = list.last!["content"]!
+                let user = try JSONSerialization.jsonObject(with: Data(input.utf8)) as! [String: Any]
+                let candidates = user["candidateMemories"] as! [[String: String]]
+                precondition(candidates.count == (share ? 8 : 0) && !input.contains(sensitive.text) && !input.contains(key))
+            }
+        }
+        let text = #"{"intent":"query","confidence":0.9,"reply":"有牛奶","requiresConfirmation":false}"#
+        let chat: [String: Any] = ["choices": [["message": ["content": "```json\n" + text + "\n```"]]]]
+        let answer = try LLMClient.decodeAction(JSONSerialization.data(withJSONObject: chat), route: .chat)
+        precondition(answer.reply == "有牛奶")
+        let output: [[String: Any]] = [["type":"reasoning"], ["type":"message", "content":[["type":"output_text", "text":text]]]]
+        let response: [String: Any] = ["status":"completed", "output":output]
+        let result = try LLMClient.decodeAction(JSONSerialization.data(withJSONObject: response), route: .responses)
+        precondition(result.reply == answer.reply)
+        let event: [String: Any] = ["type":"response.completed", "response":response]
+        let eventJSON = try JSONSerialization.data(withJSONObject: event)
+        let stream = Data("event: response.completed\r\ndata: \(String(decoding: eventJSON, as: UTF8.self))\r\n\r\n".utf8)
+        let final = try LLMClient.decodeAction(stream, route: .responses)
+        precondition(final.intent == "query")
+        let incomplete = try JSONSerialization.data(withJSONObject: ["status":"incomplete", "output_text": text])
+        let unsafe = try JSONSerialization.data(withJSONObject: ["output_text": text.replacingOccurrences(of: "query", with: "delete")])
+        for data in [incomplete, unsafe, Data("data: {}".utf8), Data("<html>".utf8)] {
+            precondition((try? LLMClient.decodeAction(data, route: .responses)) == nil)
+        }
+        print("Direct model endpoints, privacy controls, model test, JSON and complete SSE replies passed")
     }
 }

@@ -9,7 +9,7 @@ struct ConversationView: View {
         let text: String
         let mine: Bool
     }
-    private enum Stage: String { case normal, choose, confirm, edit }
+    private enum Stage: String { case normal, choose, confirm, edit, create }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = Voice()
@@ -55,7 +55,7 @@ struct ConversationView: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("说“记一下”来保存，直接提问来查找。试试“吃了两袋泡面”“把这条改成……”或“删掉刚才那条”。修改和删除都要单独确认。")
+                    Text("试试“护照在书房抽屉里”，再说“护照换到保险柜里了”。我会先请你核对。也可以直接提问，或说“记一下”保存其他内容。")
                         .font(.callout).foregroundStyle(.secondary)
                     ForEach(lines) { line in
                         Text(line.text).textSelection(.enabled)
@@ -85,6 +85,7 @@ struct ConversationView: View {
             if stage != .normal && work == nil {
                 HStack {
                     Button("取消") { submit("取消") }
+                    if stage == .create { Button("确认保存") { submit("确认保存") } }
                     if stage == .edit { Button("确认修改") { submit("确认修改") } }
                     if stage == .confirm {
                         Button("确认删除", role: .destructive) { submit("确认删除") }
@@ -196,6 +197,27 @@ struct ConversationView: View {
             return "已取消，记录没有变化。"
         case "hint":
             return action.text
+        case "known", "repeat":
+            guard book.entries.indices.contains(action.index) else { throw BookError.changed }
+            clearSelection()
+            references = [book.entries[action.index]]
+            if action.kind == "repeat" { return "按刚才的记录，\(references[0].text)" }
+            return "已经记过了，\(references[0].text)"
+        case "suggest":
+            clearSelection()
+            stage = .create
+            proposedText = action.text
+            deadline = Date().addingTimeInterval(90)
+            return "要记下这件事吗？\n\(action.text)\n请说“确认保存”或“取消”。"
+        case "create":
+            guard stage == .create, let proposedText, (deadline ?? .distantPast) > Date() else {
+                clearSelection()
+                return "确认已过期，请重新说一遍。"
+            }
+            // A shortcut can add a related record while the prompt is open.
+            let check = try book.conversationTurn(proposedText, state: "normal", references: [], focus: "")
+            guard check.kind == "suggest", check.text == proposedText else { throw BookError.changed }
+            return try remember(proposedText)
         case "preview":
             guard book.entries.indices.contains(action.index) else { throw BookError.changed }
             return preview(book.entries[action.index], text: action.text, name: action.focus)
@@ -228,14 +250,7 @@ struct ConversationView: View {
             lines.removeAll()
             return "已删除这条记录。"
         case "save":
-            clearSelection()
-            if let existing = book.entries.first(where: { $0.text == action.text }) {
-                references = [existing]
-                return "已经有相同的记录，未重复保存。"
-            }
-            let item = try book.save(action.text)
-            references = [item]
-            return "已记下，\(item.text)"
+            return try remember(action.text)
         case "ask":
             clearSelection()
             let answer = try await book.ask(action.text)
@@ -259,5 +274,16 @@ struct ConversationView: View {
             clearSelection()
             return "请说“记一下”加内容，直接提问，或指定一条要删除的记录。"
         }
+    }
+
+    private func remember(_ text: String) throws -> String {
+        clearSelection()
+        if let existing = book.entries.first(where: { $0.text == text }) {
+            references = [existing]
+            return "已经有相同的记录，未重复保存。"
+        }
+        let item = try book.save(text)
+        references = [item]
+        return "已记下，\(item.text)"
     }
 }

@@ -32,6 +32,53 @@ struct MemorySmoke {
         for n in 1...12 { try restored.update(restored.entries[0], to: "厨房有\(n)袋泡面") }
         let last = MemoryBook(file: file).entries[0]
         precondition(last.history?.count == 10 && last.history?.first?.text == "厨房有11袋泡面")
+        let natural = try restored.conversationTurn("护照在背包里", state: "normal", references: [], focus: "")
+        precondition(natural.kind == "suggest" && restored.entries.count == 1)
+        let passport = try restored.save(natural.text)
+        let move = try restored.conversationTurn("它换到保险柜里了", state: "normal", references: [passport], focus: "")
+        precondition(move.kind == "preview" && move.index == 0 && move.text == "护照放在保险柜里")
+        let backup = try restored.backupData()
+        let otherFile = FileManager.default.temporaryDirectory.appending(path: "echo-\(UUID()).json")
+        let other = MemoryBook(file: otherFile)
+        let initial = try other.previewBackup(backup)
+        precondition(other.entries.isEmpty && initial.additions.count == 2)
+        try other.restoreMissing(initial)
+        let reopened = MemoryBook(file: otherFile)
+        precondition(reopened.entries == restored.entries)
+        let repeated = try reopened.previewBackup(backup)
+        precondition(repeated.duplicates == 2 && repeated.additions.isEmpty)
+        try reopened.update(passport, to: move.text)
+        let conflict = try reopened.previewBackup(backup)
+        precondition(conflict.conflicts == [passport] && conflict.duplicates == 1)
+        try reopened.restoreMissing(conflict)
+        precondition(reopened.entries[0].text == move.text)
+        try restored.save("新记录")
+        let extra = try restored.backupData()
+        let stale = try reopened.previewBackup(extra)
+        try reopened.save("预览后添加的内容")
+        do {
+            try reopened.restoreMissing(stale)
+            preconditionFailure("Stale import accepted")
+        } catch BookError.changed {}
+        let merge = try reopened.previewBackup(extra)
+        precondition(merge.additions.count == 1 && merge.conflicts.count == 1)
+        try reopened.restoreMissing(merge)
+        precondition(reopened.entries.count == 4 && reopened.entries.contains { $0.text == move.text })
+        let snapshot = reopened.entries
+        var invalid = try JSONSerialization.jsonObject(with: backup) as! [String: Any]
+        let rows = invalid["entries"] as! [[String: Any]]
+        invalid["entries"] = rows + rows
+        let duplicate = try JSONSerialization.data(withJSONObject: invalid)
+        invalid["version"] = 999
+        let future = try JSONSerialization.data(withJSONObject: invalid)
+        for data in [Data("{".utf8), duplicate, future] {
+            do {
+                _ = try reopened.previewBackup(data)
+                preconditionFailure("Invalid backup accepted")
+            } catch is BackupError {}
+        }
+        precondition(MemoryBook(file: otherFile).entries == snapshot)
+        print("Natural statements, backup round trip, conflicts, malformed input and stale import passed")
         print("Legacy records, JSCore, quantity recall, stale updates, history and restore passed")
     }
 }

@@ -506,6 +506,13 @@ private struct HelpView: View {
             List {
                 Section {
                     LabeledContent("EchoMemo 版本", value: versionLabel)
+                    NavigationLink { BackupView() } label: {
+                        Label("备份与恢复", systemImage: "externaldrive")
+                    }
+                }
+                Section("自然对话") {
+                    Text("直接说“护照在抽屉里”或“厨房有三袋泡面”，核对后说“确认保存”。再说“护照换到保险柜里了”或“厨房还剩一袋泡面”，核对后说“确认修改”。也可以说“取消”。")
+                    Text("如果是其他类型的记录，可以用“记一下”明确保存。")
                 }
                 Section("更新记忆") {
                     Text("在连续对话里说“记一下，厨房有五袋泡面”，再说“吃了两袋泡面”。核对前后内容并说“确认修改”。问“泡面还剩几袋”可查余量。")

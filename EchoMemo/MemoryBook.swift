@@ -202,3 +202,81 @@ final class MemoryBook: ObservableObject {
                 result.forProperty("focus")?.toObject() as? String)
     }
 }
+
+// The exported file is deliberately separate from the on-device array format.
+// Its version lets future builds reject incompatible archives without touching data.
+private struct MemoryArchive: Codable {
+    let format: String
+    let version: Int
+    let exported: Date
+    let entries: [Memory]
+}
+
+enum BackupError: LocalizedError {
+    case invalid, unsupported, oversized, unavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid: return "备份不完整或格式不正确。手机上的记录未变。"
+        case .unsupported: return "无法识别这个备份版本，请选择随声记导出的 JSON 文件。"
+        case .oversized: return "备份超过 32 MB，暂时无法处理。"
+        case .unavailable: return "无法读取文件，请确认文件已下载到本机。"
+        }
+    }
+}
+
+struct RestorePlan {
+    static let byteLimit = 32 * 1024 * 1024
+    let exported: Date
+    fileprivate let snapshot: [Memory]
+    let additions: [Memory]
+    let duplicates: Int
+    let conflicts: [Memory]
+}
+
+extension MemoryBook {
+    func backupData() throws -> Data {
+        try ensureReadable()
+        let archive = MemoryArchive(format: "EchoMemo", version: 1, exported: Date(), entries: entries)
+        let data = try JSONEncoder().encode(archive)
+        guard data.count <= RestorePlan.byteLimit else { throw BackupError.oversized }
+        return data
+    }
+
+    func previewBackup(_ data: Data) throws -> RestorePlan {
+        try ensureReadable()
+        guard data.count <= RestorePlan.byteLimit else { throw BackupError.oversized }
+        guard let archive = try? JSONDecoder().decode(MemoryArchive.self, from: data) else { throw BackupError.invalid }
+        guard archive.format == "EchoMemo", archive.version == 1 else { throw BackupError.unsupported }
+        func valid(_ date: Date) -> Bool { (0...253402300799).contains(date.timeIntervalSince1970) }
+        func validText(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard valid(archive.exported) else { throw BackupError.invalid }
+        let byID = Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<UUID>()
+        var additions: [Memory] = []
+        var conflicts: [Memory] = []
+        var duplicates = 0
+        for item in archive.entries {
+            let history = item.history ?? []
+            guard seen.insert(item.id).inserted, validText(item.text), valid(item.created), valid(item.currentDate),
+                  history.count <= 10, history.allSatisfy({ validText($0.text) && valid($0.date) }) else {
+                throw BackupError.invalid
+            }
+            if let existing = byID[item.id] {
+                if existing == item { duplicates += 1 }
+                else { conflicts.append(item) }
+            } else {
+                additions.append(item)
+            }
+        }
+        return RestorePlan(exported: archive.exported, snapshot: entries, additions: additions,
+                           duplicates: duplicates, conflicts: conflicts)
+    }
+
+    func restoreMissing(_ plan: RestorePlan) throws {
+        try ensureReadable()
+        guard entries == plan.snapshot else { throw BookError.changed }
+        guard !plan.additions.isEmpty else { return }
+        try commit((entries + plan.additions).sorted { $0.currentDate > $1.currentDate })
+    }
+}

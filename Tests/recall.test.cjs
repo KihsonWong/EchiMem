@@ -268,3 +268,52 @@ for (const [input, state, kind] of [
     ['取消','edit','cancel'], ['别改了','edit','cancel'], ['撤销刚才的修改','normal','undo'],
     ['查看修改历史','normal','history'], ['结束对话','edit','end']
 ]) test('修改确认 · ' + state + input, () => assert.equal(turn(input, state, 1).kind, kind));
+
+const facts = ['我把护照放在了书房抽屉里。', '妈妈的护照在红色背包里', '厨房有一袋方便面和六袋螺蛳粉。', '移动电源放在书桌上'];
+for (const [input, kind, index] of [
+    ['我的护照现在换到保险柜里了', 'preview', 0], ['护照在书房抽屉里', 'known', 0],
+    ['妈妈的护照换到了卧室', 'preview', 1], ['爸爸的护照放在卧室', 'suggest'],
+    ['记一下，护照换到卧室了', 'preview', 0], ['记一下，周五去公园', 'save'],
+    ['充电宝收在蓝色背包里','preview',3], ['我的充电宝在书桌上','known',3],
+    ['厨房有1袋泡面','known',2], ['厨房有四袋泡面','preview',2],
+    ['冰箱里有三盒牛奶','suggest'], ['厨房里有两盒泡面','hint'],
+    ['手机放在茶几上','suggest'], ['我把钥匙放到了玄关','suggest'],
+    ['我把它放到了箱子里','hint'], ['护照在哪里','ask'], ['护照换到保险柜里了吗','ask'],
+    ['我记得护照在抽屉里','ask'],['我的护照不在抽屉里','ask'],['护照应该在包里','ask'],
+    ['帮我把护照放在门口','ask'], ['护照是不是放在书柜','ask'], ['厨房还有多少袋泡面','ask'],
+    ['厨房有没有两袋泡面','ask'], ['今天有什么安排','ask'], ['厨房有几袋螺蛳粉','ask'],
+    ['昨天厨房有三袋泡面','ask'], ['冰箱里有三盒牛奶？','ask'], ['你知道护照放在哪吗','ask']
+]) test('自然陈述 · ' + input, () => {
+    const result = propose(input,-1,'',facts);
+    assert.equal(result.kind,kind);
+    assert.equal(result.index,index);
+});
+for (const [input,state,kind] of [
+    ['确认保存。','create','create'], ['确认 保存','create','create'], ['取消','create','cancel'],
+    ['不确认保存','create','cancel'], ['确认保存？','create','cancel'], ['好的','create','cancel'],
+    ['确认删除','create','cancel'], ['确认修改','create','cancel'], ['确认保存','edit','cancel'],
+    ['确认保存','confirm','cancel'], ['确认保存','normal','help'], ['结束对话','create','end']
+]) test('保存确认 · ' + state + input, () => assert.equal(turn(input,state,0).kind,kind));
+test('明确指代时补回物品名称，不保存孤立的代词', () => {
+    assert.equal(propose('我把它换到了保险柜里',0,'',facts).text,'护照放在保险柜里');
+    assert.equal(propose('它移到书架上了',1,'',facts).text,'妈妈的护照放在书架上');
+});
+test('同名多条不能自动覆盖', () => {
+    assert.equal(propose('护照在钱包里',-1,'',[...facts,'我的护照在抽屉里']).kind,'hint');
+    assert.equal(propose('厨房有两袋泡面',-1,'',[...facts,'厨房还有五袋泡面']).kind,'hint');
+});
+test('补报库存只调整目标数字，保留原有计量单位和其余物品', () => {
+    assert.equal(propose('厨房还剩两袋螺蛳粉',-1,'',facts).text,'厨房有一袋方便面和2袋螺蛳粉。');
+    assert.equal(propose('厨房有十二袋泡面和三袋螺蛳粉',-1,'',facts).text,'厨房有12袋方便面和3袋螺蛳粉。');
+    assert.equal(propose('厨房有一袋泡面和两袋饼干',-1,'',facts).kind,'hint');
+});
+
+test('我的护照与家人的护照分开查找', () => {
+    const notes = facts.map(s => note(s));
+    assert.deepEqual(Array.from(plan('我的护照在哪儿', notes, now).indices), [0]);
+    assert.deepEqual(Array.from(plan('妈妈的护照在哪儿', notes, now).indices), [1]);
+    assert.equal(propose('它现在在哪儿？', 0,'',facts).kind, 'repeat');
+    assert.equal(propose('它现在在哪儿？', -1,'',facts).kind, 'hint');
+    assert.equal(propose('护照在书房还是卧室', 0,'',facts).kind, 'ask');
+    assert.equal(propose('现在护照在保险柜里', 0,'',facts).index, 0);
+});

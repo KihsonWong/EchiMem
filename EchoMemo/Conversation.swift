@@ -262,7 +262,7 @@ struct ConversationView: View {
                 focus = answer.focus ?? ""
             }
             let summarize = text.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
-            if !summarize && !answer.approximate && !answer.matches.isEmpty { return answer.spoken }
+            if !summarize && !answer.approximate && (!answer.matches.isEmpty || answer.summary != nil) { return answer.spoken }
             return try await modelFallback(text, local: answer)
         case "find":
             let matches = try book.deletionMatches(action.text)

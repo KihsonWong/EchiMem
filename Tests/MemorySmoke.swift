@@ -93,7 +93,53 @@ struct MemorySmoke {
             } catch is BackupError {}
         }
         precondition(MemoryBook(file: otherFile).entries == snapshot)
+        try await checkManagement()
         print("Natural statements, backup round trip, conflicts, malformed input and stale import passed")
         print("Legacy records, JSCore, quantity recall, stale updates, history and restore passed")
+    }
+
+    @MainActor
+    static func checkManagement() async throws {
+        func freshFile() -> URL { FileManager.default.temporaryDirectory.appending(path: "echo-\(UUID()).json") }
+        let left = MemoryBook(file: freshFile()), right = MemoryBook(file: freshFile())
+        let original = try left.save("护照在书房抽屉里")
+        try right.restoreMissing(right.previewBackup(left.backupData()))
+        let move = try right.update(original, to: "护照在背包里")
+        let extra = try right.save("厨房还有一袋方便面和5袋螺蛳粉")
+        let item = try left.save("待购：牛奶")
+        let shopping = try await left.ask("我还要买什么")
+        precondition(shopping.matches == [item])
+        try left.toggleShopping(item)
+        let empty = try await left.ask("购物清单")
+        precondition(empty.matches.isEmpty && empty.spoken.contains("没有待购项"))
+        try left.toggleShopping(left.entries[0])
+        let file = freshFile()
+        try right.backupData().write(to: file)
+        let data = try CoordinatedArchive.access(file)
+        let preview = try left.previewSync(data)
+        precondition(preview.conflicts == [move] && preview.localOnly.count == 1 && preview.remoteOnly == [extra])
+        let skip = try left.prepareSync(preview, selected: [], choices: [:])
+        precondition(skip.remoteData == nil && skip.local == left.entries)
+        let localWins = try left.prepareSync(preview, selected: [], choices: [original.id: .local])
+        let check = try left.previewSync(localWins.remoteData!)
+        precondition(check.conflicts.isEmpty && check.remote.contains(original))
+        let result = try left.prepareSync(preview, selected: [item.id, extra.id], choices: [original.id: .remote])
+        _ = try CoordinatedArchive.access(file, expected: data, replacement: result.remoteData)
+        try left.applySync(result)
+        precondition(left.entries.count == 3 && left.entries.contains(move) && left.entries.contains(extra))
+        let merged = try left.previewSync(CoordinatedArchive.access(file))
+        precondition(merged.localOnly.isEmpty && merged.remoteOnly.isEmpty && merged.conflicts.isEmpty)
+        do {
+            _ = try CoordinatedArchive.access(file, expected: data, replacement: data)
+            preconditionFailure("Stale cloud state accepted")
+        } catch BookError.changed {}
+        let another = try left.save("我的护照放在钱包里")
+        let report = try left.insights()
+        precondition(report.conflicts == Set([another.id, original.id]) && report.categories[item.id] == "购物清单")
+        do {
+            try left.applySync(result)
+            preconditionFailure("Stale local state accepted")
+        } catch BookError.changed {}
+        print("Shopping, conflict detection, coordinated file access and both sync directions passed")
     }
 }

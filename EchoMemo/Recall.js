@@ -113,6 +113,11 @@ function recallPlan(question, notes, now) {
         const excerpts = indices.slice(0,3).map(i => notes[i].text.slice(0,100)).join('；');
         return {indices, candidates:[], summary:`共${indices.length}条，${stats}。${indices.length > 3 ? '最近三条，' : ''}${excerpts}`};
     }
+    if (/^(?:请|帮我|看看|查看|查一下|我的|我|还有|现在)*(?:购物清单(?:里|上)?(?:有|还|都|什么|哪些|要买|东西|没买|待买|待购|呢|吗|啥)*|还?要买(?:什么|啥|哪些东西)|还有什么没买|待购清单)$/.test(q)) {
+        const indices = notes.flatMap((row,i) => row.text.startsWith('待购：') ? [i] : []);
+        const titles = indices.slice(0,10).map(i => notes[i].text.slice(3));
+        return {indices, candidates:[], summary:indices.length ? `待购${indices.length}项，` + titles.join('、') + (indices.length > 10 ? '等。' : '。') : '购物清单里没有待购项。'};
+    }
     const stock = quantityAnswer(question, notes);
     if (stock) return stock;
     const target = dates(q, now, new Date(now).getFullYear())[0];
@@ -214,6 +219,7 @@ function recallPlan(question, notes, now) {
         const text = clean(note.text);
         if (!matchesDay(note, text) || !eligible(text)) return;
         if (inventory) {
+            if (/^(待购|已购)：/.test(note.text)) return;
             if (!text.includes(inventory.place) || sensitive.test(text)) return;
             const kind = inventory.classify(text);
             if (kind === 'match') hits.push({index, relevance: 1, time: note.time});
@@ -228,6 +234,7 @@ function recallPlan(question, notes, now) {
     });
     hits.sort((a, b) => b.relevance - a.relevance || b.time - a.time || a.index - b.index);
     const indices = (latest ? hits.slice(0, 1) : hits).map(hit => hit.index);
+    if (inventory && indices.length) return {indices, candidates:[],summary:inventoryOverview(inventory, indices, notes)};
     return { indices, candidates: hits.length ? [] : candidates };
 }
 
@@ -255,6 +262,8 @@ function conversationTurn(input, state, count, lastText = '', records = [], curr
         if (!save[1].replace(/[\s\p{P}]/gu, '')) return {kind:'help'};
         return factAction(save[1], records, current, true) || {kind:'save', text:save[1]};
     }
+    const shopping = shoppingAction(raw, records);
+    if (shopping) return shopping;
     const purchase = purchaseAction(raw, records, now);
     if (purchase) return purchase;
     const change = changeRequest(raw, records, current, focus);
@@ -387,6 +396,7 @@ function itemKey(name) {
     return name.replace(/螺丝粉/g, '螺蛳粉').replace(/^(泡面|速食面)$/, '方便面');
 }
 function quantityItems(text) {
+    if (/^(待购|已购)：/.test(text)) return [];
     text = text.split('\n最近补货：')[0];
     if (/密码|验证码|电话|邮箱|身份证|银行卡|取件码|账号|\d{5,}|[?？]|吃了|吃掉|买了|喝了|用掉|打算|准备|计划|需要|记得|没有|欠|借/.test(text)) return [];
     const places = new Set(text.match(placePattern));
@@ -530,9 +540,66 @@ function eventStatement(text) {
 }
 
 function memoryCategory(text) {
+    if (/^(待购|已购)：/.test(text)) return '购物清单';
     if (quantityItems(text).some(i => i.place)) return '库存';
     if (locationFact(text)) return '物品位置';
     if (eventStatement(text) || /会议|预约|日程|生日/.test(text)) return '日程';
     if (/联系人|电话|邮箱|喜欢|妈妈|爸爸|老婆|媳妇|老公/.test(text)) return '人物';
     return '其他';
+}
+
+// A shopping entry keeps its status in plain text for compatibility with v1 backups.
+function shoppingAction(raw, records) {
+    const q = raw.normalize('NFKC').replace(/[\s。!！]/g,'').replace(/^(?:请|帮我|给我)+/, '');
+    const match = q.match(/^(?:购物清单(?:添加|加入|加上|增加|记上)?|加入购物清单|添加到购物清单)[:,]?(.+)$/) ||
+        q.match(/^(?:把|将)?(.+?)(?:加入|加到|添加到)购物清单$/);
+    if (!match || /什么|啥|哪|谁|几[个袋盒]|有没|多少|吗|呢|查|删除|删掉|清空|取消|不要|[?？]|^(?:有|还|都|看|是|为空)/.test(match[1])) return null;
+    const name = match[1].replace(/^[,:]/,'');
+    if (!name || name.length > 80) return {kind:'hint',text:'请说出简短的商品名。'};
+    const index = records.indexOf('待购：' + name);
+    return index < 0 ? {kind:'suggest',text:'待购：' + name} : {kind:'known',index};
+}
+
+function memoryInsights(records) {
+    const categories = [], subjects = new Map(), conflicts = new Set();
+    function observe(key, value, index) {
+        const group = subjects.get(key) || {values:new Set(), indices:[]};
+        group.values.add(value);
+        group.indices.push(index);
+        subjects.set(key,group);
+    }
+    records.forEach((text, index) => {
+        categories.push(memoryCategory(text));
+        if (/^(待购|已购)：/.test(text)) return;
+        const location = locationFact(text);
+        if (location) observe('location:' + location.id, location.destination, index);
+        for (const item of quantityItems(text)) {
+            if (item.place) observe(`stock:${item.place}:${itemKey(item.name)}`, item.value + item.unit, index);
+        }
+    });
+    for (const group of subjects.values()) {
+        if (group.values.size > 1 && new Set(group.indices).size > 1) {
+            for (const index of group.indices) conflicts.add(index);
+        }
+    }
+    return {categories, conflicts:[...conflicts].sort((a,b) => a-b)};
+}
+
+function inventoryOverview(inventory, indices, notes) {
+    const lines = [], seen = new Map();
+    let conflict = false;
+    for (const index of indices) {
+        const row = notes[index];
+        const items = quantityItems(row.text).filter(item => item.place === inventory.place && inventory.classify(item.name) === 'match');
+        if (!items.length) { lines.push(row.text.slice(0,80)); continue; }
+        for (const item of items) {
+            const id = itemKey(item.name), balance = item.value + item.unit;
+            if (seen.get(id) === balance) continue;
+            if (seen.has(id)) conflict = true;
+            seen.set(id,balance);
+            lines.push(item.name + balance);
+        }
+    }
+    const warning = conflict ? '有同一物品的数量不一致，请核对原文。' : '';
+    return warning + `按${indices.length}条记录，${inventory.place}相关内容有` + lines.slice(0,8).join('、') + (lines.length>8 ? '等。' : '。');
 }

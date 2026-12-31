@@ -1,5 +1,8 @@
 import Foundation
 import Combine
+#if os(iOS)
+import UserNotifications
+#endif
 import JavaScriptCore
 
 struct Memory: Codable, Identifiable, Equatable, Sendable {
@@ -36,8 +39,8 @@ struct Answer {
     var focus: String?
 
     var spoken: String {
-        guard let first = matches.first else { return "没有找到相关记录，试试换个关键词。" }
         if let summary { return summary }
+        guard let first = matches.first else { return "没有找到相关记录，试试换个关键词。" }
         if approximate { return "这条可能相关，请核对。\(first.timestamp)，\(first.text)" }
         if matches.count == 1 { return "你在\(first.timestamp)记下了，\(first.text)" }
         let quotes = matches.prefix(3).map { "\($0.timestamp)，\($0.text)" }.joined(separator: "。")
@@ -136,6 +139,9 @@ final class MemoryBook: ObservableObject {
         try ensureReadable()
         guard entries.contains(item) else { throw BookError.missing }
         try commit(entries.filter { $0.id != item.id })
+        #if os(iOS)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [item.id.uuidString])
+        #endif
     }
 
     func deletionMatches(_ query: String) throws -> [Memory] {
@@ -300,5 +306,131 @@ extension MemoryBook {
         guard entries == plan.snapshot else { throw BookError.changed }
         guard !plan.additions.isEmpty else { return }
         try commit((entries + plan.additions).sorted { $0.currentDate > $1.currentDate })
+    }
+}
+
+struct MemoryInsights {
+    var categories: [UUID: String] = [:]
+    var conflicts: Set<UUID> = []
+}
+
+extension MemoryBook {
+    func insights() throws -> MemoryInsights {
+        try ensureReadable()
+        let context = try makeContext()
+        guard let function = context.objectForKeyedSubscript("memoryInsights"),
+              let result = function.call(withArguments: [entries.map(\.text)]), context.exception == nil,
+              let names = result.forProperty("categories")?.toArray() as? [String], names.count == entries.count,
+              let conflicts = result.forProperty("conflicts")?.toArray() as? [NSNumber] else { throw BookError.lookup }
+        var report = MemoryInsights()
+        for (entry, name) in zip(entries, names) { report.categories[entry.id] = name }
+        for number in conflicts where entries.indices.contains(number.intValue) {
+            report.conflicts.insert(entries[number.intValue].id)
+        }
+        return report
+    }
+
+    func toggleShopping(_ item: Memory) throws {
+        guard item.text.hasPrefix("待购：") || item.text.hasPrefix("已购：") else { throw BookError.changed }
+        let text = (item.text.hasPrefix("待购：") ? "已购：" : "待购：") + item.text.dropFirst(3)
+        guard !entries.contains(where: { $0.id != item.id && $0.text == text && text.hasPrefix("待购：") }) else {
+            throw BookError.changed
+        }
+        try update(item, to: text)
+    }
+}
+
+// Manual sync. Both sets of one-sided entries are opt-in. Absence is not proof
+// of deletion, and neither side silently wins an edit conflict.
+struct SyncPlan {
+    let local: [Memory]
+    let remote: [Memory]
+    let localOnly: [Memory]
+    let remoteOnly: [Memory]
+    let conflicts: [Memory]
+}
+
+struct SyncResult {
+    let before: [Memory]
+    let local: [Memory]
+    let remoteData: Data?
+}
+
+enum SyncChoice: String, CaseIterable { case skip = "跳过", local = "用本机", remote = "用文件" }
+
+extension MemoryBook {
+    func previewSync(_ data: Data) throws -> SyncPlan {
+        let plan = try previewBackup(data)
+        let remote = try JSONDecoder().decode(MemoryArchive.self, from: data).entries
+        let ids = Set(remote.map(\.id))
+        return SyncPlan(local: entries, remote: remote, localOnly: entries.filter { !ids.contains($0.id) },
+                        remoteOnly: plan.additions, conflicts: plan.conflicts)
+    }
+
+    func prepareSync(_ plan: SyncPlan, selected: Set<UUID>, choices: [UUID: SyncChoice]) throws -> SyncResult {
+        try ensureReadable()
+        guard entries == plan.local, Set(entries.map(\.id)).count == entries.count else { throw BookError.changed }
+        let outgoing = plan.localOnly.filter { selected.contains($0.id) }
+        let incoming = plan.remoteOnly.filter { selected.contains($0.id) }
+        let localByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+        let remoteByID = Dictionary(uniqueKeysWithValues: plan.conflicts.map { ($0.id, $0) })
+        let local = entries.map { item in
+            choices[item.id] == .remote ? remoteByID[item.id] ?? item : item
+        } + incoming
+        let remote = plan.remote.map { item in
+            choices[item.id] == .local ? localByID[item.id] ?? item : item
+        } + outgoing
+        var payload: Data?
+        if remote != plan.remote {
+            let archive = MemoryArchive(format: "EchoMemo", version: 1, exported: Date(), entries: remote)
+            let data = try JSONEncoder().encode(archive)
+            guard data.count <= RestorePlan.byteLimit else { throw BackupError.oversized }
+            payload = data
+        }
+        return SyncResult(before: entries, local: local, remoteData: payload)
+    }
+
+    func applySync(_ result: SyncResult) throws {
+        try ensureReadable()
+        guard entries == result.before else { throw BookError.changed }
+        if result.local != entries { try commit(result.local.sorted { $0.currentDate > $1.currentDate }) }
+    }
+}
+
+// Compare the actual bytes again inside the coordinated write. A stale sheet
+// must never overwrite another editor's work in the Files provider.
+enum CoordinatedArchive {
+    static func read(_ url: URL) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: RestorePlan.byteLimit + 1) else { throw BackupError.unavailable }
+        guard data.count <= RestorePlan.byteLimit else { throw BackupError.oversized }
+        return data
+    }
+
+    static func access(_ url: URL, expected: Data? = nil, replacement: Data? = nil) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let coordinator = NSFileCoordinator()
+        var error: NSError?
+        var result: Result<Data, Error> = .failure(BackupError.unavailable)
+        let operation: (URL) -> Void = { location in
+            result = Result {
+                let data = try read(location)
+                if let expected, expected != data { throw BookError.changed }
+                if let replacement {
+                    guard expected != nil else { throw BookError.changed }
+                    try replacement.write(to: location, options: .atomic)
+                }
+                return data
+            }
+        }
+        if replacement == nil {
+            coordinator.coordinate(readingItemAt: url, options: [], error: &error, byAccessor: operation)
+        } else {
+            coordinator.coordinate(writingItemAt: url, options: .forMerging, error: &error, byAccessor: operation)
+        }
+        if let error { throw error }
+        return try result.get()
     }
 }

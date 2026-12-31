@@ -3,10 +3,20 @@ import AppIntents
 import UIKit
 import Combine
 import AVFoundation
+import UserNotifications
+
+private final class ReminderPresentation: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = ReminderPresentation()
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound, .list])
+    }
+}
 
 @main
 struct EchoMemoApp: App {
     init() {
+        UNUserNotificationCenter.current().delegate = ReminderPresentation.shared
         MemoShortcuts.updateAppShortcutParameters()
     }
 
@@ -59,6 +69,7 @@ private struct HomeView: View {
     @State private var pendingDeletion: Memory?
     @State private var historyItem: Memory?
     @State private var message: String?
+    @State private var showManager = false
     @State private var showHelp = false
     @State private var showConversation = false
     @State private var readAloud = true
@@ -95,7 +106,7 @@ private struct HomeView: View {
                     }
                     if !busy && searchTask == nil {
                         resultsHeader
-                        if rows.isEmpty {
+                        if rows.isEmpty && answer?.summary == nil {
                             emptyState
                         } else {
                             ForEach(rows) { item in memoryRow(item) }
@@ -107,6 +118,7 @@ private struct HomeView: View {
             .padding(.vertical, 18)
         }
         .background(Color.paper.ignoresSafeArea())
+        .sheet(isPresented: $showManager) { ManagerView() }
         .sheet(isPresented: $showHelp) { HelpView() }
         .sheet(isPresented: $showConversation) { ConversationView(readAloud: readAloud) }
         .sheet(item: $historyItem) { original in
@@ -274,6 +286,11 @@ private struct HomeView: View {
                 Text(answer == nil ? "最近记录" : (answer?.approximate == true ? "可能相关 · 请核对" : "相关记录")).font(.headline)
                 Text("\(rows.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
+                if answer == nil {
+                    Button { reset(); showManager = true } label: {
+                        Label("管理记忆", systemImage: "tray.full").font(.subheadline.weight(.medium))
+                    }
+                }
                 if let answer {
                     Button {
                         if voice.speaking { voice.stopSpeaking() } else { voice.speak(answer.spoken) }
@@ -512,6 +529,10 @@ private struct HelpView: View {
                     NavigationLink { BackupView() } label: {
                         Label("备份与恢复", systemImage: "externaldrive")
                     }
+                }
+                Section("管理记忆") {
+                    Text("在首页点“管理记忆”，按类别查看记录，核对不同位置或数量。点任意一条可以编辑或设置一次性提醒。")
+                    Text("在连续对话里说“把牛奶加入购物清单”，确认保存后可问“我还要买什么”。在管理记忆里点圆圈标记为已购，再点一次恢复。")
                 }
                 Section("自然对话") {
                     Text("直接说“护照在抽屉里”或“厨房有三袋泡面”，核对后说“确认保存”。再说“护照换到保险柜里了”或“厨房还剩一袋泡面”，核对后说“确认修改”。也可以说“取消”。")

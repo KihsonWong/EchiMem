@@ -350,3 +350,35 @@ test('日程陈述先确认，疑问和否定不写入', () => {
     assert.equal(propose('明天去看牙吗').kind,'ask');
     assert.equal(propose('明天不去看牙').kind,'ask');
 });
+
+const insights = vm.runInNewContext(source + '\nmemoryInsights');
+test('只提示同一物品位置不同或同地余量不一致的记录', () => {
+    const rows = ['护照在书房抽屉里','妈妈的护照在书包里','我的护照放在背包里',
+        '厨房有两袋泡面','厨房有3袋方便面','办公室有三袋方便面','待购：两袋泡面','明天找小王开会'];
+    const info = insights(rows);
+    assert.deepEqual(Array.from(info.conflicts), [0,2,3,4]);
+    assert.deepEqual(Array.from(info.categories), ['物品位置','物品位置','物品位置','库存','库存','库存','购物清单','日程']);
+    assert.deepEqual(Array.from(insights(['厨房有两袋泡面','厨房有2袋方便面']).conflicts),[]);
+});
+test('合并厨房的食物，忽略购物清单和其他类别，不重复相加', () => {
+    const rows = ['厨房还有一袋方便面和5袋螺蛳粉','厨房有两包饼干和3瓶可乐','厨房有1袋泡面','待购：厨房有2包饼干'];
+    const answer = plan('厨房还有什么吃的',rows.map(s=>note(s)),now);
+    assert.deepEqual(Array.from(answer.indices),[0,1,2]);
+    assert.equal(answer.summary,'按3条记录，厨房相关内容有方便面1袋、螺蛳粉5袋、饼干2包。');
+    const mismatch = plan('厨房有哪些主食',[note(rows[0]),note('厨房有2袋泡面')],now);
+    assert.match(mismatch.summary,/数量不一致/);
+});
+test('连续对话购物清单需确认，不影响库存', () => {
+    const records = ['待购：鸡蛋','已购：牛奶','冰箱有2盒牛奶'];
+    for (const q of ['把牛奶加入购物清单','购物清单添加牛奶','加入购物清单，牛奶']) {
+        const action = propose(q,-1,'',records);
+        assert.equal(action.kind,'suggest'); assert.equal(action.text,'待购：牛奶');
+    }
+    assert.equal(propose('把鸡蛋加到购物清单',-1,'',records).kind,'known');
+    for (const q of ['购物清单里有什么','我还要买什么','还有什么没买']) {
+        assert.equal(propose(q,-1,'',records).kind,'ask');
+        assert.equal(plan(q,records.map(s=>note(s)),now).summary,'待购1项，鸡蛋。');
+        assert.equal(plan(q,[],now).summary,'购物清单里没有待购项。');
+    }
+    assert.equal(propose('喝了一盒牛奶',-1,'',['待购：2盒牛奶']).kind,'hint');
+});

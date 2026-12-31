@@ -9,7 +9,7 @@ struct ConversationView: View {
         let text: String
         let mine: Bool
     }
-    private enum Stage: String { case normal, choose, confirm, edit, create }
+    private enum Stage: String { case normal, choose, confirm, edit, create, batch }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voice = Voice()
@@ -17,6 +17,11 @@ struct ConversationView: View {
     @ObservedObject private var ai = LLMSettings.shared
     @State private var lines: [Line] = []
     @State private var stage = Stage.normal
+    @State private var pendingChanges: [MemoryChange] = []
+    @State private var recent: [ConversationPair] = []
+    @State private var contextEntries: [Memory] = []
+    @State private var contextExpiry = Date.distantPast
+    @State private var routeLabel = "本机"
     @State private var references: [Memory] = []
     @State private var saveSnapshot: [Memory]?
     @State private var proposedText: String?
@@ -87,6 +92,7 @@ struct ConversationView: View {
             if stage != .normal && work == nil {
                 HStack {
                     Button("取消") { submit("取消") }
+                    if stage == .batch { Button("确认全部") { submit("确认全部") } }
                     if stage == .create { Button("确认保存") { submit("确认保存") } }
                     if stage == .edit { Button("确认修改") { submit("确认修改") } }
                     if stage == .confirm {
@@ -109,7 +115,7 @@ struct ConversationView: View {
                 Label(running || work != nil ? "停止" : "开始语音对话", systemImage: running || work != nil ? "stop.fill" : "mic.fill")
                     .frame(maxWidth: .infinity, minHeight: 38)
             }.buttonStyle(.borderedProminent)
-            Text("语音模式会自动接着听。说“结束对话”或点停止。")
+            Text("\(ai.mode.rawValue) · \(routeLabel) · 说“结束对话”或点停止")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(.bottom, 10)
     }
@@ -121,6 +127,7 @@ struct ConversationView: View {
 
     private func clearSelection() {
         stage = .normal
+        pendingChanges = []
         references = []
         focus = ""
         proposedText = nil
@@ -128,7 +135,14 @@ struct ConversationView: View {
         deadline = nil
     }
 
+    private func resetContext() {
+        recent = []
+        contextEntries = []
+        contextExpiry = .distantPast
+    }
+
     private func stop() {
+        resetContext()
         running = false
         work?.cancel()
         work = nil
@@ -142,6 +156,11 @@ struct ConversationView: View {
         voice.cancel()
         voice.stopSpeaking()
         input = ""
+        routeLabel = "本机"
+        if contextExpiry <= Date() {
+            resetContext()
+            if stage == .normal { clearSelection() }
+        }
         lines.append(Line(text: text, mine: true))
         work = Task { @MainActor in
             guard !Task.isCancelled else { return }
@@ -154,6 +173,14 @@ struct ConversationView: View {
             }
             guard !Task.isCancelled else { return }
             work = nil
+            if !lines.isEmpty && !reply.hasPrefix("对话已结束") && !reply.hasPrefix("已取消") {
+                if ai.configuration.shareContext {
+                    let short = reply.components(separatedBy: "\n候选原文摘录")[0]
+                    recent = ConversationPair.filtered(recent + [ConversationPair(user: text, assistant: short)])
+                }
+                if !references.isEmpty { contextEntries = references }
+                contextExpiry = Date().addingTimeInterval(300)
+            }
             lines.append(Line(text: reply, mine: false))
             guard running else { return }
             if readAloud { voice.speak(reply) { listen() } }
@@ -188,14 +215,38 @@ struct ConversationView: View {
         return "原记录，\(item.text)\n准备改为，\(text)\n请说“确认修改”或“取消”。"
     }
 
+    private func previewBatch(_ changes: [MemoryChange]) throws -> String {
+        guard (1...8).contains(changes.count) else { throw BookError.lookup }
+        clearSelection()
+        pendingChanges = changes
+        stage = .batch
+        saveSnapshot = book.entries
+        deadline = Date().addingTimeInterval(90)
+        let list = changes.enumerated().map { "\($0.offset + 1). \($0.element.preview)" }.joined(separator: "\n")
+        return "请核对以下 \(changes.count) 条记录。\n" + list + "\n说“确认全部”一起写入，或说“取消”。"
+    }
+
     private func respond(_ text: String) async throws -> String {
         let action = try book.conversationTurn(text, state: stage.rawValue, references: references, focus: focus)
         switch action.kind {
+        case "batch": return try previewBatch(action.changes)
+        case "commitBatch":
+            guard stage == .batch, let saveSnapshot, (deadline ?? .distantPast) > Date() else {
+                clearSelection()
+                return "确认已过期，请重新说一遍。"
+            }
+            let written = try book.applyChanges(pendingChanges, snapshot: saveSnapshot)
+            clearSelection()
+            resetContext()
+            references = written
+            return "已保存 \(written.count) 条记录。\n" + written.map(\.text).joined(separator: "\n")
         case "end":
+            resetContext()
             running = false
             clearSelection()
             return "对话已结束。"
         case "cancel":
+            resetContext()
             clearSelection()
             return "已取消，记录没有变化。"
         case "hint":
@@ -249,6 +300,7 @@ struct ConversationView: View {
             clearSelection()
             guard authorized, let item else { return "确认已过期，请重新选择记录。" }
             try book.remove(item)
+            resetContext()
             lines.removeAll()
             return "已删除这条记录。"
         case "save":
@@ -262,7 +314,9 @@ struct ConversationView: View {
                 focus = answer.focus ?? ""
             }
             let summarize = text.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
-            if !summarize && !answer.approximate && (!answer.matches.isEmpty || answer.summary != nil) { return answer.spoken }
+            let recommendation = text.range(of: "凑合吃|怎么做|做什么菜|吃点啥好|吃点什么|哪个最快|怎么搭配", options: .regularExpression) != nil
+            let direct = !answer.approximate && (!answer.matches.isEmpty || answer.summary != nil)
+            if direct && (!ai.shareCandidates || (!summarize && !recommendation && !ai.prioritize)) { return answer.spoken }
             return try await modelFallback(text, local: answer)
         case "find":
             let matches = try book.deletionMatches(action.text)
@@ -299,18 +353,45 @@ struct ConversationView: View {
         let config = ai.configuration
         guard config.enabled, ModelPrivacy.allowed(input) else { return fallback }
         let snapshot = book.entries
-        let candidates = config.shareCandidates ? try book.llmCandidates(for: input, related: local?.matches ?? []) : []
         let report = input.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
+        let followUp = input.range(of: "^(那|它|这个|这些|哪个|怎么|就吃|就用|刚才|上面|还剩|还有|换一个|第二个|第一个|行，就|行就)", options: .regularExpression) != nil
+        var related = local?.matches ?? []
+        if followUp && config.shareContext { related += contextEntries.filter { snapshot.contains($0) } }
+        let candidates = config.shareCandidates ? try book.llmCandidates(for: input, related: related,
+            limit: report && config.extendedSummary ? 24 : 8) : []
         if report && candidates.isEmpty { return fallback }
+        if local == nil && candidates.isEmpty { return fallback }
+        let history = config.shareContext && !report && local != nil ? recent : []
+        let hasLocalAnswer = local.map { !$0.approximate && (!$0.matches.isEmpty || $0.summary != nil) } ?? false
         do {
-            let action = try await LLMClient.shared.interpret(message: input, candidates: candidates, configuration: config)
-            try Task.checkCancellation()
-            guard config == ai.configuration, snapshot == book.entries else { return "记录或设置有变化，请重新提问。" }
+            var actions: [LLMAction] = []
+            for start in stride(from: 0, to: max(1,candidates.count), by: 8) {
+                try Task.checkCancellation()
+                guard config == ai.configuration, snapshot == book.entries else { return "记录或设置有变化，请重新提问。" }
+                let batch = Array(candidates.dropFirst(start).prefix(8))
+                let response = try await LLMClient.shared.interpret(message: input, candidates: batch, configuration: config, history: history)
+                try Task.checkCancellation()
+                guard config == ai.configuration, snapshot == book.entries else { return "记录或设置有变化，请重新提问。" }
+                actions.append(response)
+            }
+            guard let action = actions.first else { return fallback }
+            routeLabel = "模型 · \(actions.count) 次请求"
+            if actions.count > 1 {
+                guard report, actions.allSatisfy({ ["summarize", "query"].contains($0.intent) && !$0.reply.isEmpty }) else { return fallback }
+                let sections = actions.enumerated().map { index, part in
+                    let source = candidates[index * 8]
+                    return "第\(index+1)组 · \(part.reply)\n原文示例 · \(source.text.prefix(70))"
+                }
+                return "已分组汇总 \(candidates.count) 条候选，匹配共 \(local?.matches.count ?? 0) 条。\n" + sections.joined(separator: "\n")
+            }
+            if hasLocalAnswer && !["query", "summarize"].contains(action.intent) { routeLabel = "本机回答"; return fallback }
             if report && !["query", "summarize", "clarify"].contains(action.intent) { return fallback }
             if local == nil && action.intent != "delete" { return fallback }
             let target = candidates.first { $0.id.uuidString == action.targetMemoryID }
             let proposed = action.proposedText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             switch action.intent {
+            case "batch":
+                return try previewBatch(action.reviewedBatch(candidates: candidates))
             case "save":
                 guard action.confidence >= 0.8, action.requiresConfirmation, ModelPrivacy.allowed(proposed) else { return fallback }
                 clearSelection()
@@ -328,6 +409,7 @@ struct ConversationView: View {
                 return confirm(target)
             case "query", "summarize":
                 guard !candidates.isEmpty, !action.reply.isEmpty else { return fallback }
+                contextEntries = candidates
                 let sources = candidates.prefix(3).map { "\($0.timestamp)  \($0.text.prefix(80))" }
                 return "模型收到\(candidates.count)条候选记录，请核对。\n" + action.reply + "\n候选原文摘录\n" + sources.joined(separator: "\n")
             case "clarify":
@@ -336,6 +418,7 @@ struct ConversationView: View {
             }
         } catch {
             try Task.checkCancellation()
+            routeLabel = "模型不可用 · 已用本机"
             return "模型暂时不可用。" + fallback
         }
     }

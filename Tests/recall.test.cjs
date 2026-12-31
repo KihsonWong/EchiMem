@@ -404,3 +404,25 @@ test('只改日程文字不会改变明天的含义，最近更新仍按编辑�
     assert.deepEqual(Array.from(plan('明天有什么安排',rows,now).indices),[]);
     assert.deepEqual(Array.from(plan('汇总今天的记录',rows,now).indices),[0]);
 });
+
+test('一次消耗多项，逐步扣减，同一条记录只写一次', () => {
+    const rows = ['冰箱有三个鸡蛋和两根火腿肠','冰箱有两瓶牛奶'];
+    const result = propose('喝了一瓶牛奶，吃了一个鸡蛋，吃了一根火腿肠',-1,'',rows);
+    assert.equal(result.kind,'batch');
+    assert.equal(result.changes.length,2);
+    assert.equal(result.changes[0].text,'冰箱有1瓶牛奶');
+    assert.equal(result.changes[1].text,'冰箱有2个鸡蛋和1根火腿肠');
+    assert.equal(propose('吃了一个鸡蛋和一根火腿肠',-1,'',rows).changes[0].text,'冰箱有2个鸡蛋和1根火腿肠');
+    assert.equal(propose('拿了一个鸡蛋和一瓶牛奶',-1,'',rows).changes.length,2);
+    assert.equal(propose('喝了一瓶牛奶，吃了六个鸡蛋',-1,'',rows).kind,'hint');
+    assert.equal(propose('喝了一瓶牛奶，吃了一袋鸡蛋',-1,'',rows).kind,'hint');
+});
+test('拆分不同地点和日程，整批确认与其他确认隔离', () => {
+    const result = propose('今天老婆买了两箱牛奶放冰箱了，另外买了五斤苹果放在餐桌上，明天下午三点我要去医院复查',-1,'',[]);
+    assert.equal(result.kind,'batch');
+    assert.equal(result.changes.length,3);
+    assert.ok(result.changes.every(c=>c.index===-1));
+    for(const reply of ['确认','确认删除','确认修改','确认全部？','取消']) assert.equal(turn(reply,'batch',0).kind,'cancel');
+    assert.equal(turn('确认全部。','batch',0).kind,'commitBatch');
+    assert.notEqual(turn('确认全部','normal',0).kind,'commitBatch');
+});

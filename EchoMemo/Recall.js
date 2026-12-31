@@ -249,16 +249,19 @@ function conversationTurn(input, state, count, lastText = '', records = [], curr
     if (/^(取消|算了|不用了|不要删了?|不删了?|别删了?|取消删除|不确认|不要|停止)$/.test(key)) return {kind:'cancel'};
     // A reply during confirmation can only approve this exact pending record
     // or cancel. Never carry the approval forward to another operation.
+    if (state === 'batch') return {kind:/^确认全部[。.!！]?$/.test(raw.replace(/\s/g, '')) ? 'commitBatch' : 'cancel'};
     if (state === 'confirm') return {kind:/^确认删除[。.!！]?$/.test(raw.replace(/\s/g, '')) ? 'remove' : 'cancel'};
     if (state === 'edit') return {kind:/^确认(?:修改|更新)[。.!！]?$/.test(raw.replace(/\s/g, '')) ? 'apply' : 'cancel'};
     if (state === 'create') return {kind:/^确认保存[。.!！]?$/.test(raw.replace(/\s/g, '')) ? 'create' : 'cancel'};
-    if (!key || /^(确认保存|确认修改|确认更新|删除|删掉|确认删除|确认|确定|是|好|好的|删除全部|全部删除|清空.*|删除所有.*)$/.test(key)) return {kind:'help'};
+    if (!key || /^(确认全部|确认保存|确认修改|确认更新|删除|删掉|确认删除|确认|确定|是|好|好的|删除全部|全部删除|清空.*|删除所有.*)$/.test(key)) return {kind:'help'};
     const ordinal = key.match(/^(?:请|帮我)?(?:删除|删掉|删|选|选择)?第?([一二两三四五六七八九十]|\d+)(?:条|个)(?:记录|记忆)?$/);
     if (ordinal && (state === 'choose' || /删/.test(key))) {
         const index = Number(ordinal[1]) || '零一二三四五六七八九十'.indexOf(ordinal[1].replace('两','二'));
         return index >= 1 && index <= count ? {kind:'select', index:index-1} : {kind:'missing'};
     }
     if (state === 'choose') return {kind:'cancel'};
+    const batch = memoryBatch(raw.replace(/[，,](?=放(?:进|在|到)?(?:冰箱|厨房|餐桌))/, ''),records,now);
+    if (batch) return batch;
     const save = raw.match(/^(?:请\s*)?(?:帮我|给我|替我)?(?:记一件事|记下来|记下|记一下|记住|记个事|记录一下|记录|保存一下|保存)[\s，,。:：]*(.*)$/s);
     if (save) {
         if (!save[1].replace(/[\s\p{P}]/gu, '')) return {kind:'help'};
@@ -473,7 +476,7 @@ function changeRequest(raw, records, current, focus) {
         return adjustQuantity('set', value, context ? '' : target, records, index, focus);
     }
     const q = text.normalize('NFKC').replace(/[\s,，]/g, '').replace(/^(?:我|今天|刚才|刚刚|刚|又|再|已经)+/, '');
-    const change = q.match(/^(.*?)(吃掉|喝掉|用掉|消耗|拿走|取走|送出|减少|减去|吃|喝|用了|买回|买入|买|补充|补货|增加|加上|补)(?:了)?(.+)$/);
+    const change = q.match(/^(.*?)(吃掉|喝掉|用掉|消耗|拿走|拿了|取走|送出|减少|减去|吃|喝|用了|买回|买入|买|补充|补货|增加|加上|补)(?:了)?(.+)$/);
     if (!change || !change[3].match(amountPattern)) return null;
     const operation = /^(买|补|增|加)/.test(change[2]) ? 'add' : 'subtract';
     return adjustQuantity(operation, change[3], change[1].replace(/(?:又|已经|刚才)$/, ''), records, current, focus);
@@ -517,7 +520,9 @@ function adjustQuantity(operation, tail, subject, records, current, focus) {
 function purchaseAction(raw, records, now) {
     const value = raw.normalize('NFKC').replace(/[\s,，]/g, '').replace(/[。!！]+$/, '');
     const match = value.match(/^(今天|刚才|刚刚)?(媳妇|妻子|太太|老婆|老公|妈妈|爸爸|我|[小老][王李陈张刘赵])?(?:又|刚刚|刚)?买(?:回来|回)?了(.+?)放(?:进|在|到)?了?(.+?)(?:里|里面)?了?$/);
-    if (!match || match[4].match(placePattern)?.[0] !== match[4]) return null;
+    if (!match) return null;
+    match[4] = match[4].replace(/上$/, '');
+    if (match[4].match(placePattern)?.[0] !== match[4]) return null;
     const [, , who, detail, place] = match;
     const amounts = Array.from(detail.matchAll(amountPattern));
     if (amounts.length !== 1 || amounts[0].index !== 0) return null;
@@ -633,4 +638,41 @@ function mealOverview(q, notes) {
     const summary = conflict ? '有同一种食材的余量不一致，请先核对库存。' :
         list ? `按库存记录，有${list}${available.length > 8 ? '等' : ''}。` : '找到的食材记录余量都是零。';
     return {indices,candidates:[],summary};
+}
+
+// Stage every clause against a private working copy. Return only final versions
+// of changed rows, with original indices, so iOS can commit once after review.
+function memoryBatch(input, records, now) {
+    if (/[?？]|吗|呢|如果|要不要|没|不|打算|准备|计划|可能|删|取消|还是|或者|改成|改为|帮我查|查一下|多少|什么|谁|哪/.test(input)) return null;
+    const text = input.trim().replace(/^(?:请)?(?:帮我)?(?:记一下|记住|记下|记录一下)[，,：:\s]*/, '');
+    const expanded = /^(?:今天|我|刚才|刚刚)*(?:吃|喝|用|取走|拿|买|增加|减少)/.test(text) ?
+        text.replace(/和(?=[零一二两三四五六七八九十\d])/g, '，') : text;
+    const parts = expanded.split(/[，,。；;、]|然后|另外|并且/)
+        .map(v => v.trim().replace(/^(?:另外|再|又|还|然后)+/, '')).filter(Boolean);
+    if (parts.length < 2) return null;
+    const blocked = {kind:'hint',text:'有一项无法核对，整组都未修改。请分开说明物品、数量和地点。'};
+    if (parts.length > 8) return {kind:'hint',text:'一次最多处理八项，请分几次说。'};
+    const work = records.slice(), touched = new Set();
+    let verb = '', started = false;
+    for (let clause of parts) {
+        const change = clause.match(/^(?:今天|我|刚才|刚刚)*(吃掉|吃|喝掉|喝|用掉|用了|取走|拿走|拿|买|增加|减少)了?/);
+        if (change) verb = change[0];
+        else if (verb && clause.search(amountPattern) === 0) clause = verb + clause;
+        else verb = '';
+        const action = purchaseAction(clause,work,now) || changeRequest(clause,work,-1,'') ||
+            shoppingAction(clause,work) || factAction(clause,work,-1,false);
+        if (!action || !['preview','suggest','known'].includes(action.kind)) {
+            if (action?.kind === 'hint' && (started || verb)) return {kind:'hint',text:action.text + '整组未修改。'};
+            return started ? blocked : null;
+        }
+        started = true;
+        if (action.kind === 'known') continue;
+        const index = action.kind === 'suggest' ? work.length : action.index;
+        if (index === undefined || index < 0 || index > work.length) return blocked;
+        if (index < work.length && touched.has(index) && !quantityItems(work[index]).length) return blocked;
+        work[index] = action.text;
+        touched.add(index);
+    }
+    const changes = [...touched].filter(i=>records[i] !== work[i]).map(i=>({index:i<records.length?i:-1,text:work[i]}));
+    return changes.length ? {kind:'batch',changes} : {kind:'hint',text:'这些内容已经记过了。'};
 }

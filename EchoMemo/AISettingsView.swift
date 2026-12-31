@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 struct AISettingsView: View {
     @ObservedObject private var settings = LLMSettings.shared
+    @ObservedObject private var metrics = ModelMetrics.shared
     @State private var testing = false
     @State private var message: String?
     @State private var models: [String] = []
@@ -40,10 +41,25 @@ struct AISettingsView: View {
                 if let message { Text(message).textSelection(.enabled) }
             } header: { Text("实际请求地址") }
             Section {
-                Toggle("连续对话启用模型", isOn: $settings.enabled).disabled(!ready && !settings.enabled)
+                Picker("对话模式", selection: $settings.mode) {
+                    ForEach(ConversationMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).disabled(!ready && !settings.enabled)
+                Text("离线只做本机检索。混合模式在复杂问题、总结或本地未命中时使用模型。AI 优先也会让模型处理已命中的普通查询。明确的本地指令与确认始终在手机处理。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Toggle("允许发送候选记忆", isOn: $settings.shareCandidates)
-            } footer: {
-                Text("本地优先。未明确命中或请求总结时，可向所选服务发送当前句子。开启分享后还会发送最多 8 条候选原文、时间和编号，不含历史版本或对话历史。关闭分享时，模型无法根据既有记录回答。")
+                if settings.shareCandidates {
+                    if direct { Toggle("附带本次最近 3 轮对话", isOn: $settings.shareContext) }
+                    Toggle("分批总结，最多 3 次请求", isOn: $settings.extendedSummary)
+                }
+            } header: { Text("连续对话") } footer: {
+                Text("单次最多 8 条候选原文、时间和编号。开启分批总结后最多 24 条，可能增加费用。共享对话可能包含此前的回答和个人信息。停止、切到后台或闲置 5 分钟后不再沿用上下文。离线模式仅关闭大语言模型。")
+            }
+            Section {
+                LabeledContent("模型请求", value: "\(metrics.today.calls) 次 · 失败 \(metrics.today.failures) 次")
+                LabeledContent("已报告 Token", value: "\(metrics.today.tokens) · \(metrics.today.measured) 次有数据")
+                Text(metrics.today.last).font(.footnote).foregroundStyle(.secondary)
+            } header: { Text("今日调用统计") } footer: {
+                Text("含直连测试，不含模型列表与网关健康检查。仅统计服务端返回的总 Token 数，诊断信息不保存原文和密钥。")
             }
             Section("隐私和费用") {
                 Text("请核对收件域名，只使用你信任的服务。直连时服务商会收到密钥和请求内容，可能保留日志并收取费用。建议使用独立限额密钥。敏感词过滤可能漏判，请勿输入隐私信息。")

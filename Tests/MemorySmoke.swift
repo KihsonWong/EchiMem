@@ -100,6 +100,7 @@ struct MemorySmoke {
         appointment.text = "后天去看牙"
         precondition(appointment.eventBase == appointment.edited)
         try checkDirectModels()
+        try checkBatches()
         try await checkManagement()
         print("Natural statements, backup round trip, conflicts, malformed input and stale import passed")
         print("Legacy records, JSCore, quantity recall, stale updates, history and restore passed")
@@ -222,5 +223,57 @@ struct MemorySmoke {
             precondition((try? LLMClient.decodeAction(data, route: .responses)) == nil)
         }
         print("Direct model endpoints, privacy controls, model test, JSON and complete SSE replies passed")
+    }
+
+    @MainActor
+    static func checkBatches() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "echo-\(UUID()).json")
+        let book = MemoryBook(file: file)
+        let eggs = try book.save("冰箱有三个鸡蛋和两根火腿肠")
+        let milk = try book.save("冰箱有两瓶牛奶")
+        let snapshot = book.entries
+        let proposal = try book.conversationTurn("喝了一瓶牛奶，吃了一个鸡蛋", state: "normal", references: [], focus: "")
+        precondition(proposal.kind == "batch" && proposal.changes.count == 2 && book.entries == snapshot)
+        let changed = try book.applyChanges(proposal.changes, snapshot: snapshot)
+        precondition(changed.map(\.text) == ["冰箱有1瓶牛奶", "冰箱有2个鸡蛋和两根火腿肠"])
+        precondition(changed[0].id == milk.id && changed[1].history?.first?.text == eggs.text)
+        precondition(MemoryBook(file: file).entries == changed)
+        do {
+            _ = try book.applyChanges(proposal.changes, snapshot: snapshot)
+            preconditionFailure("Stale batch committed")
+        } catch BookError.changed {}
+        do {
+            _ = try book.applyChanges([.init(original: nil, text: "新增"),.init(original: milk, text: "过期")],snapshot: changed)
+            preconditionFailure("Invalid batch accepted")
+        } catch BookError.changed {}
+        precondition(book.entries == changed)
+        let action = LLMAction(changes: [.init(intent: "update", targetMemoryID: milk.id.uuidString, proposedText: "冰箱有0瓶牛奶")],
+                               intent: "batch", confidence: 0.95, targetMemoryID: nil, targetSubject: nil,
+                               proposedText: nil, reply: "请核对", requiresConfirmation: true)
+        precondition((try? action.reviewedBatch(candidates: [eggs])) == nil)
+        let verified = try action.reviewedBatch(candidates: changed)
+        precondition(verified.count == 1 && verified.first?.original == changed[0])
+        for n in 1...25 { try book.save("第\(n)个测试项目") }
+        let extended = try book.llmCandidates(for: "总结今天的记录", limit: 100)
+        let standard = try book.llmCandidates(for: "总结今天的记录")
+        precondition(extended.count == 24 && standard.count == 8)
+        var config = LLMConfiguration(endpoint: URL(string: "https://example.org"), clientToken: "test-only", enabled: true,
+                                      shareCandidates: true, route: .responses, model: "fixture")
+        let recent = [ConversationPair(user: "过期",assistant: "旧"),.init(user: "鸡蛋",assistant: "有三个"),
+                      .init(user: "秘密",assistant: "账号"),.init(user: "你好",assistant: "好")]
+        func requestBody() throws -> String {
+            let req = try LLMClient.request(message: "哪个", candidates: [], configuration: config, history: recent)
+            return String(decoding: req.httpBody!, as: UTF8.self)
+        }
+        let plain = try requestBody()
+        precondition(!plain.contains("有三个"))
+        config.shareContext = true
+        let contextual = try requestBody()
+        precondition(contextual.contains("有三个") && !contextual.contains("过期") && !contextual.contains("秘密"))
+        config.shareCandidates = false
+        let noShare = try requestBody()
+        precondition(!noShare.contains("有三个"))
+        precondition(LLMClient.totalTokens(Data(#"{"usage":{"total_tokens":42}}"#.utf8)) == 42)
+        print("Batch atomicity, candidate validation, reporting limits and conversation privacy passed")
     }
 }

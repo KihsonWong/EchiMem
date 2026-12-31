@@ -165,7 +165,7 @@ final class MemoryBook: ObservableObject {
         return try lookup(query).matches
     }
 
-    func llmCandidates(for question: String, related: [Memory] = []) throws -> [Memory] {
+    func llmCandidates(for question: String, related: [Memory] = [], limit: Int = 8) throws -> [Memory] {
         try ensureReadable()
         guard ModelPrivacy.allowed(question) else { return [] }
         let lookup = try lookup(question)
@@ -182,7 +182,7 @@ final class MemoryBook: ObservableObject {
         var allowed: [Memory] = []
         for item in ordered where ModelPrivacy.allowed(item.text) && seen.insert(item.id).inserted {
             allowed.append(item)
-            if allowed.count == 8 { break }
+            if allowed.count == min(max(limit, 1), 24) { break }
         }
         return allowed
     }
@@ -211,7 +211,7 @@ final class MemoryBook: ObservableObject {
         return context
     }
 
-    func conversationTurn(_ input: String, state: String, references: [Memory], focus: String) throws -> (kind: String, text: String, index: Int, focus: String) {
+    func conversationTurn(_ input: String, state: String, references: [Memory], focus: String) throws -> (kind: String, text: String, index: Int, focus: String, changes: [MemoryChange]) {
         try ensureReadable()
         let context = try makeContext()
         let current = references.count == 1 ? entries.firstIndex(of: references[0]) : nil
@@ -219,7 +219,12 @@ final class MemoryBook: ObservableObject {
         guard let function = context.objectForKeyedSubscript("conversationTurn"),
               let result = function.call(withArguments: args)?.toDictionary(),
               context.exception == nil, let kind = result["kind"] as? String else { throw BookError.lookup }
-        return (kind, result["text"] as? String ?? "", result["index"] as? Int ?? -1, result["focus"] as? String ?? "")
+        let changes = try (result["changes"] as? [[String: Any]] ?? []).map { row -> MemoryChange in
+            guard let index = row["index"] as? Int, let text = row["text"] as? String,
+                  index == -1 || entries.indices.contains(index) else { throw BookError.lookup }
+            return MemoryChange(original: index == -1 ? nil : entries[index], text: text)
+        }
+        return (kind, result["text"] as? String ?? "", result["index"] as? Int ?? -1, result["focus"] as? String ?? "", changes)
     }
 
     private func lookup(_ question: String) throws -> (matches: [Memory], candidates: [Memory], summary: String?, focus: String?) {
@@ -447,5 +452,59 @@ enum CoordinatedArchive {
         }
         if let error { throw error }
         return try result.get()
+    }
+}
+
+struct MemoryChange: Equatable {
+    let original: Memory?
+    let text: String
+
+    var preview: String {
+        if let original { return "修改「\(original.text)」\n→ \(text)" }
+        return "新增「\(text)」"
+    }
+}
+
+extension MemoryBook {
+    // All changes are validated on a copy, then saved through a single atomic write.
+    func applyChanges(_ changes: [MemoryChange], snapshot: [Memory]) throws -> [Memory] {
+        try ensureReadable()
+        guard entries == snapshot, (1...8).contains(changes.count) else { throw BookError.changed }
+        var rest = entries
+        var updated: [Memory] = []
+        let now = Date()
+        for change in changes {
+            let text = change.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw BookError.empty }
+            if var item = change.original {
+                guard let index = rest.firstIndex(of: item), item.text != text else { throw BookError.changed }
+                rest.remove(at: index)
+                item.history = [.init(text: item.text, date: item.currentDate)] + Array((item.history ?? []).prefix(9))
+                item.text = text
+                item.edited = now
+                updated.append(item)
+            } else {
+                guard !entries.contains(where: { $0.text == text }), !updated.contains(where: { $0.text == text }) else { throw BookError.changed }
+                updated.append(Memory(id: UUID(), text: text, created: now))
+            }
+        }
+        try commit(updated + rest)
+        return updated
+    }
+}
+
+extension LLMAction {
+    func reviewedBatch(candidates: [Memory]) throws -> [MemoryChange] {
+        guard intent == "batch", confidence >= 0.85, requiresConfirmation,
+              let changes, (1...8).contains(changes.count) else { throw LLMError.invalidResponse }
+        var targets = Set<UUID>()
+        return try changes.map { change in
+            let text = change.proposedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard ModelPrivacy.allowed(text) else { throw LLMError.invalidResponse }
+            if change.intent == "save" && change.targetMemoryID == nil { return MemoryChange(original: nil, text: text) }
+            guard change.intent == "update", let item = candidates.first(where: { $0.id.uuidString == change.targetMemoryID }),
+                  targets.insert(item.id).inserted, text != item.text else { throw LLMError.invalidResponse }
+            return MemoryChange(original: item, text: text)
+        }
     }
 }

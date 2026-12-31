@@ -158,9 +158,12 @@ final class MemoryBook: ObservableObject {
         }.sorted { $0.1 == $1.1 ? $0.2 < $1.2 : $0.1 > $1.1 }
         var seen = Set<UUID>()
         let ordered = lookup.matches + (summary ? [] : related + scored.map { $0.0 })
-        return Array(ordered.lazy.filter { item in
-            ModelPrivacy.allowed(item.text) && seen.insert(item.id).inserted
-        }.prefix(8))
+        var allowed: [Memory] = []
+        for item in ordered where ModelPrivacy.allowed(item.text) && seen.insert(item.id).inserted {
+            allowed.append(item)
+            if allowed.count == 8 { break }
+        }
+        return allowed
     }
 
     func ask(_ input: String) async throws -> Answer {

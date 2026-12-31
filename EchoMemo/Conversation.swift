@@ -363,7 +363,7 @@ struct ConversationView: View {
                 focus = answer.focus ?? ""
             }
             let summarize = text.range(of: "总结|汇总|概括|整理|回顾", options: .regularExpression) != nil
-            let recommendation = text.range(of: "凑合吃|怎么做|做什么菜|吃点啥好|吃点什么|哪个最快|怎么搭配", options: .regularExpression) != nil
+            let recommendation = text.range(of: "凑合吃|怎么做|做什么菜|吃点啥好|吃点什么|哪个(做起来)?最快|怎么搭配", options: .regularExpression) != nil
             let direct = !answer.approximate && (!answer.matches.isEmpty || answer.summary != nil)
             if direct && (!ai.shareCandidates || (!summarize && !recommendation && !ai.prioritize)) { return answer.spoken }
             return try await modelFallback(text, local: answer)
@@ -424,14 +424,17 @@ struct ConversationView: View {
                 actions.append(response)
             }
             guard let action = actions.first else { return fallback }
-            routeLabel = "模型 · \(actions.count) 次请求"
+            func modelReply(_ text: String) -> String {
+                routeLabel = "模型 · \(actions.count) 次请求"
+                return text
+            }
             if actions.count > 1 {
                 guard report, actions.allSatisfy({ ["summarize", "query"].contains($0.intent) && !$0.reply.isEmpty }) else { return fallback }
                 let sections = actions.enumerated().map { index, part in
                     let source = candidates[index * 8]
                     return "第\(index+1)组 · \(part.reply)\n原文示例 · \(source.text.prefix(70))"
                 }
-                return "已分组汇总 \(candidates.count) 条候选，匹配共 \(local?.matches.count ?? 0) 条。\n" + sections.joined(separator: "\n")
+                return modelReply("已分组汇总 \(candidates.count) 条候选，匹配共 \(local?.matches.count ?? 0) 条。\n" + sections.joined(separator: "\n"))
             }
             if hasLocalAnswer && !["query", "summarize"].contains(action.intent) { routeLabel = "本机回答"; return fallback }
             if report && !["query", "summarize", "clarify"].contains(action.intent) { return fallback }
@@ -440,7 +443,7 @@ struct ConversationView: View {
             let proposed = action.proposedText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             switch action.intent {
             case "batch":
-                return try previewBatch(action.reviewedBatch(candidates: candidates))
+                return modelReply(try previewBatch(action.reviewedBatch(candidates: candidates)))
             case "save":
                 guard action.confidence >= 0.8, action.requiresConfirmation, ModelPrivacy.allowed(proposed) else { return fallback }
                 clearSelection()
@@ -448,21 +451,21 @@ struct ConversationView: View {
                 saveSnapshot = snapshot
                 proposedText = proposed
                 deadline = Date().addingTimeInterval(90)
-                return "模型建议保存，\(proposed)\n请说“确认保存”或“取消”。"
+                return modelReply("模型建议保存，\(proposed)\n请说“确认保存”或“取消”。")
             case "update":
                 guard action.confidence >= 0.8, action.requiresConfirmation, let target, ModelPrivacy.allowed(proposed) else { return fallback }
-                return "模型建议修改。" + preview(target, text: proposed)
+                return modelReply("模型建议修改。" + preview(target, text: proposed))
             case "delete":
                 guard input.contains("删") || input.contains("忘掉"), action.confidence >= 0.9,
                       action.requiresConfirmation, let target else { return fallback }
-                return confirm(target)
+                return modelReply(confirm(target))
             case "query", "summarize":
                 guard !candidates.isEmpty, !action.reply.isEmpty else { return fallback }
                 contextEntries = candidates
                 let sources = candidates.prefix(3).map { "\($0.timestamp)  \($0.text.prefix(80))" }
-                return "模型收到\(candidates.count)条候选记录，请核对。\n" + action.reply + "\n候选原文摘录\n" + sources.joined(separator: "\n")
+                return modelReply("模型收到\(candidates.count)条候选记录，请核对。\n" + action.reply + "\n候选原文摘录\n" + sources.joined(separator: "\n"))
             case "clarify":
-                return "模型想确认，" + action.reply
+                return modelReply("模型想确认，" + action.reply)
             default: return fallback
             }
         } catch {

@@ -13,7 +13,7 @@ jobs:
     # Opt in per push with [build-ipa] on the tip commit, or run from the Actions tab.
     if: github.event_name == 'workflow_dispatch' || github.event.created == true || contains(github.event.head_commit.message, '[build-ipa]')
     runs-on: ${{ contains(github.event.head_commit.message, '[intel]') && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 20
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@v6
         with:
@@ -70,7 +70,7 @@ jobs:
       - name: Preview home screen on iPhone Simulator
         if: contains(github.event.head_commit.message, '[preview-ui]')
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 14
         shell: bash
         run: |
           set -euo pipefail
@@ -78,11 +78,13 @@ jobs:
           import sys,json
           phones=[p for r,items in json.load(sys.stdin)["devices"].items() if "iOS-" in r for p in items if p["name"].startswith("iPhone")]
           print(min(phones,key=lambda p:(p["name"] != "iPhone 16 Pro Max", "Pro Max" not in p["name"]))["udid"])')
-          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl bootstatus "$DEVICE" -b &
+          BOOT_PID=$!
           ID="io.github.echomemo.preview"
           xcodebuild -project EchoMemo.xcodeproj -scheme EchoMemo -configuration Release \
             -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/Simulator" \
             PRODUCT_BUNDLE_IDENTIFIER="$ID" build
+          wait "$BOOT_PID"
           xcrun simctl install "$DEVICE" "$RUNNER_TEMP/Simulator/Build/Products/Release-iphonesimulator/EchoMemo.app"
           CONTAINER=$(xcrun simctl get_app_container "$DEVICE" "$ID" data)
           python3 - "$CONTAINER" <<'PY'
@@ -94,10 +96,10 @@ jobs:
               json.dump([dict(id=str(uuid.uuid4()),text=t,created=time.time()-978307200-3600*i) for i,t in enumerate(notes)],f)
           PY
           xcrun simctl launch "$DEVICE" "$ID" -AppleLanguages '(zh-Hans)' -AppleLocale 'zh_CN'
-          sleep 5
+          sleep 12
           xcrun simctl io "$DEVICE" screenshot home-light.png
           xcrun simctl ui "$DEVICE" appearance dark
-          sleep 2
+          sleep 5
           xcrun simctl io "$DEVICE" screenshot home-dark.png
       - uses: actions/upload-artifact@v7
         if: contains(github.event.head_commit.message, '[preview-ui]')

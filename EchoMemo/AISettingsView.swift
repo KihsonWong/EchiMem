@@ -44,7 +44,7 @@ struct AISettingsView: View {
                 Picker("对话模式", selection: $settings.mode) {
                     ForEach(ConversationMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).disabled(!ready && !settings.enabled)
-                Text("离线只做本机检索。混合模式在复杂问题、总结或本地未命中时使用模型。AI 优先也会让模型处理已命中的普通查询。明确的本地指令与确认始终在手机处理。")
+                Text("离线只做本机检索。混合模式在复杂问题、总结或本地未命中时使用模型。允许发送候选记忆后，AI 优先也会让模型处理已命中的普通查询。明确的本地指令与确认始终在手机处理。")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("允许发送候选记忆", isOn: $settings.shareCandidates)
                 if settings.shareCandidates {

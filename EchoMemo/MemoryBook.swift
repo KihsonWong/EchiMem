@@ -466,6 +466,20 @@ struct MemoryChange: Equatable {
 }
 
 extension MemoryBook {
+    func correctBatch(_ input: String, changes: [MemoryChange]) throws -> [MemoryChange]? {
+        guard !changes.isEmpty else { return nil }
+        let context = try makeContext()
+        let args: [Any] = [input, changes.map { $0.original?.text ?? "" }, changes.map(\.text)]
+        guard let function = context.objectForKeyedSubscript("correctConsumption"),
+              let value = function.call(withArguments: args), !value.isNull,
+              let row = value.toDictionary(), context.exception == nil,
+              let index = row["index"] as? Int, changes.indices.contains(index),
+              let original = changes[index].original, let text = row["text"] as? String else { return nil }
+        var result = changes
+        result[index] = MemoryChange(original: original, text: text)
+        return result
+    }
+
     // All changes are validated on a copy, then saved through a single atomic write.
     func applyChanges(_ changes: [MemoryChange], snapshot: [Memory]) throws -> [Memory] {
         try ensureReadable()

@@ -234,6 +234,8 @@ struct MemorySmoke {
         let snapshot = book.entries
         let proposal = try book.conversationTurn("喝了一瓶牛奶，吃了一个鸡蛋", state: "normal", references: [], focus: "")
         precondition(proposal.kind == "batch" && proposal.changes.count == 2 && book.entries == snapshot)
+        let revised = try book.correctBatch("鸡蛋用了两个", changes: proposal.changes)
+        precondition(revised?.last?.text == "冰箱有1个鸡蛋和两根火腿肠" && book.entries == snapshot)
         let changed = try book.applyChanges(proposal.changes, snapshot: snapshot)
         precondition(changed.map(\.text) == ["冰箱有1瓶牛奶", "冰箱有2个鸡蛋和两根火腿肠"])
         precondition(changed[0].id == milk.id && changed[1].history?.first?.text == eggs.text)

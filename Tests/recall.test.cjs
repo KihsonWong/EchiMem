@@ -426,3 +426,16 @@ test('拆分不同地点和日程，整批确认与其他确认隔离', () => {
     assert.equal(turn('确认全部。','batch',0).kind,'commitBatch');
     assert.notEqual(turn('确认全部','normal',0).kind,'commitBatch');
 });
+
+test('语音自然停顿不拆散同地点库存，日程可沿用日期', () => {
+    assert.equal(propose('厨房有一袋方便面，五袋螺蛳粉',-1,'',[]).kind,'suggest');
+    assert.equal(propose('厨房里有三个鸡蛋，五根火腿肠',-1,'',[]).kind,'suggest');
+    assert.equal(propose('明天上午开会，下午看牙',-1,'',[]).changes[1].text,'明天下午看牙');
+});
+test('预览时纠正消耗，按原来库存算，其他扣减保持不变', () => {
+    const correct = vm.runInNewContext(source + '\ncorrectConsumption');
+    const before = ['冰箱有三个鸡蛋和两根火腿肠','厨房有两袋泡面'];
+    const pending = ['冰箱有2个鸡蛋和1根火腿肠','厨房有两袋泡面'];
+    assert.equal(correct('鸡蛋用了两个',before,pending).text,'冰箱有1个鸡蛋和1根火腿肠');
+    for (const q of ['吃了一个鸡蛋吗','鸡蛋用了四个','又吃了一个鸡蛋','吃了一袋泡面','没吃鸡蛋','确认全部']) assert.equal(correct(q,before,pending),null);
+});

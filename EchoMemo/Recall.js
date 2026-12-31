@@ -650,11 +650,16 @@ function memoryBatch(input, records, now) {
     const parts = expanded.split(/[，,。；;、]|然后|另外|并且/)
         .map(v => v.trim().replace(/^(?:另外|再|又|还|然后)+/, '')).filter(Boolean);
     if (parts.length < 2) return null;
+    // A pause between counts in one inventory sentence is not a second instruction.
+    if (/有|剩|库存/.test(parts[0]) && quantityItems(parts[0]).length &&
+        parts.slice(1).every(part => part.search(amountPattern) === 0 && !part.match(placePattern))) return null;
     const blocked = {kind:'hint',text:'有一项无法核对，整组都未修改。请分开说明物品、数量和地点。'};
     if (parts.length > 8) return {kind:'hint',text:'一次最多处理八项，请分几次说。'};
     const work = records.slice(), touched = new Set();
-    let verb = '', started = false;
+    let verb = '', started = false, eventDay = '';
     for (let clause of parts) {
+        if (eventDay && /^(?:上午|下午|中午|晚上|早上)/.test(clause)) clause = eventDay + clause;
+        eventDay = eventStatement(clause) ? clause.match(/^(今天|明天|后天|(?:下|这)?周[一二三四五六日天])/)?.[0] : '';
         const change = clause.match(/^(?:今天|我|刚才|刚刚)*(吃掉|吃|喝掉|喝|用掉|用了|取走|拿走|拿|买|增加|减少)了?/);
         if (change) verb = change[0];
         else if (verb && clause.search(amountPattern) === 0) clause = verb + clause;
@@ -675,4 +680,23 @@ function memoryBatch(input, records, now) {
     }
     const changes = [...touched].filter(i=>records[i] !== work[i]).map(i=>({index:i<records.length?i:-1,text:work[i]}));
     return changes.length ? {kind:'batch',changes} : {kind:'hint',text:'这些内容已经记过了。'};
+}
+
+// A correction describes total use since the original snapshot, never a second deduction.
+function correctConsumption(input, originals, proposals) {
+    const correction = input.replace(/[。！!]+$/, '').replace(/^(?:不对|其实|更正)[，,\s]*/, '');
+    if (!/^(?:[\p{Script=Han}A-Za-z]{1,12})?(?:吃了|喝了|用了|用掉了|吃掉了|拿了)/u.test(correction) ||
+        /没|不|可能|吗|呢|还要|再|又|[?？]/.test(correction)) return null;
+    const replacement = changeRequest(correction, originals, -1, '');
+    if (replacement?.kind !== 'preview') return null;
+    const index = replacement.index;
+    const target = items => items.find(i => i.name === replacement.focus);
+    const old = target(quantityItems(originals[index]));
+    const next = target(quantityItems(replacement.text));
+    const items = quantityItems(proposals[index]);
+    const proposed = target(items);
+    if (!old || !next || !proposed || proposed.value >= old.value || old.unit !== proposed.unit ||
+        items.filter(i => i.name === proposed.name).length !== 1) return null;
+    const text = proposals[index];
+    return {index, text:text.slice(0, proposed.start) + next.value + text.slice(proposed.start + proposed.length)};
 }

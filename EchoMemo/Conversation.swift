@@ -272,6 +272,10 @@ struct ConversationView: View {
     }
 
     private func respond(_ text: String) async throws -> String {
+        if stage == .batch, (deadline ?? .distantPast) > Date(), let saveSnapshot,
+           book.entries == saveSnapshot, let revised = try book.correctBatch(text, changes: pendingChanges) {
+            return try previewBatch(revised)
+        }
         let action = try book.conversationTurn(text, state: stage.rawValue, references: references, focus: focus)
         switch action.kind {
         case "batch": return try previewBatch(action.changes)

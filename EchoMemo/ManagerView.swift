@@ -88,7 +88,10 @@ struct ManagerView: View {
     private func row(_ item: Memory) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(item.text).lineLimit(4)
-            Text("\(report.categories[item.id] ?? "") · \(item.timestamp)").font(.caption).foregroundStyle(.secondary)
+            HStack {
+                if let category = report.categories[item.id] { MemoryBadge(title: category) }
+                Text(item.timestamp).font(.caption).foregroundStyle(.secondary)
+            }
             if report.conflicts.contains(item.id) {
                 Label("请核对位置或数量", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
             }

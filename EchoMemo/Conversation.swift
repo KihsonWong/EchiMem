@@ -8,6 +8,7 @@ struct ConversationView: View {
         let id = UUID()
         let text: String
         let mine: Bool
+        var source: String?
     }
     private enum Stage: String { case normal, choose, confirm, edit, create, batch }
     @Environment(\.dismiss) private var dismiss
@@ -32,6 +33,8 @@ struct ConversationView: View {
     @State private var work: Task<Void, Never>?
     @FocusState private var typing: Bool
     let readAloud: Bool
+    let voiceFirst: Bool
+    @State private var didStart = false
 
     var body: some View {
         NavigationStack {
@@ -40,9 +43,16 @@ struct ConversationView: View {
                 controls
             }
             .padding(.horizontal, 16)
+            .background(Color.paper.ignoresSafeArea())
             .navigationTitle("连续对话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("结束") { stop(); dismiss() } }
+        }
+        .task {
+            guard !didStart else { return }
+            didStart = true
+            if voiceFirst { running = true; listen() }
+            else { typing = true }
         }
         .onDisappear { stop() }
         .onChange(of: scenePhase) { _, phase in
@@ -62,14 +72,43 @@ struct ConversationView: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("试试“护照在书房抽屉里”，再说“护照换到保险柜里了”。我会先请你核对。也可以直接提问，或说“记一下”保存其他内容。")
-                        .font(.callout).foregroundStyle(.secondary)
+                    if lines.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(running ? "准备好就说吧" : "从一句话开始", systemImage: "waveform")
+                                .font(.title3.bold()).foregroundStyle(Color.pine)
+                            Text("直接说想记的事，或问问以前的记录。需要核对时，我会等你确认。")
+                                .font(.callout).foregroundStyle(.secondary)
+                            if !running {
+                                ForEach(["厨房还有什么吃的？", "明天有什么安排？", "总结最近一周的记录"], id: \.self) { example in
+                                    Button {
+                                        input = example
+                                        typing = true
+                                    } label: {
+                                        HStack {
+                                            Text(example)
+                                            Spacer()
+                                            Image(systemName: "arrow.down.left")
+                                        }.padding(12).background(Color.card, in: RoundedRectangle(cornerRadius: 15))
+                                    }
+                                }
+                            }
+                        }.padding(.top, 10)
+                    }
                     ForEach(lines) { line in
-                        Text(line.text).textSelection(.enabled)
-                            .padding(12)
-                            .background(line.mine ? Color.accentColor.opacity(0.14) : Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                            .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
-                            .id(line.id)
+                        VStack(alignment: line.mine ? .trailing : .leading, spacing: 5) {
+                            Text(line.text).textSelection(.enabled).lineSpacing(4)
+                                .foregroundStyle(line.mine ? Color.white : Color.primary)
+                                .padding(.horizontal, 15).padding(.vertical, 12)
+                                .background(line.mine ? Color(red: 0.02, green: 0.36, blue: 0.32) : Color.card,
+                                            in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            if let source = line.source {
+                                Label(source, systemImage: source.hasPrefix("模型 ·") ? "sparkles" : "iphone")
+                                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 5)
+                            }
+                        }
+                        .padding(line.mine ? .leading : .trailing, 22)
+                        .frame(maxWidth: .infinity, alignment: line.mine ? .trailing : .leading)
+                        .id(line.id)
                     }
                 }.padding(.vertical, 10)
             }
@@ -85,6 +124,10 @@ struct ConversationView: View {
             if let problem = voice.problem { Text(problem).foregroundStyle(.secondary) }
             if work != nil { ProgressView("正在处理…") }
             if running {
+                if voice.speaking {
+                    Button("打断朗读，继续说", systemImage: "waveform") { voice.stopSpeaking(); listen() }
+                        .buttonStyle(.bordered)
+                }
                 Text(voice.speaking ? "正在朗读，读完会继续听" : voice.phase == .listening ? "正在听…" : "正在准备…")
                     .font(.callout).foregroundStyle(.secondary)
                 if !voice.transcript.isEmpty { Text(voice.transcript).lineLimit(3) }
@@ -103,8 +146,10 @@ struct ConversationView: View {
             if !running {
                 HStack {
                     TextField("输入一句话", text: $input, axis: .vertical)
-                        .lineLimit(1...4).textFieldStyle(.roundedBorder).focused($typing)
-                    Button("发送") { submit(input) }
+                        .lineLimit(1...4).padding(12).background(Color.card, in: RoundedRectangle(cornerRadius: 18)).focused($typing)
+                    Button { submit(input) } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 34)).frame(width: 44, height: 44)
+                    }.accessibilityLabel("发送")
                         .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }.disabled(work != nil)
             }
@@ -115,7 +160,7 @@ struct ConversationView: View {
                 Label(running || work != nil ? "停止" : "开始语音对话", systemImage: running || work != nil ? "stop.fill" : "mic.fill")
                     .frame(maxWidth: .infinity, minHeight: 38)
             }.buttonStyle(.borderedProminent)
-            Text("\(ai.mode.rawValue) · \(routeLabel) · 说“结束对话”或点停止")
+            Text("\(ai.mode.rawValue) · 说“结束对话”或点停止")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(.bottom, 10)
     }
@@ -181,7 +226,7 @@ struct ConversationView: View {
                 if !references.isEmpty { contextEntries = references }
                 contextExpiry = Date().addingTimeInterval(300)
             }
-            lines.append(Line(text: reply, mine: false))
+            lines.append(Line(text: reply, mine: false, source: routeLabel))
             guard running else { return }
             if readAloud { voice.speak(reply) { listen() } }
             else { listen() }

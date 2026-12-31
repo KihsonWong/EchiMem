@@ -29,7 +29,8 @@ struct EchoMemoApp: App {
     }
 }
 
-private extension Color {
+extension Color {
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
     static let pine = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.45, green: 0.86, blue: 0.77, alpha: 1)
@@ -71,8 +72,17 @@ private struct HomeView: View {
     @State private var message: String?
     @State private var showManager = false
     @State private var showHelp = false
-    @State private var showConversation = false
-    @State private var readAloud = true
+    private enum ConversationEntry: String, Identifiable {
+        case voice, typing
+        var id: Self { self }
+    }
+    @State private var conversation: ConversationEntry?
+    @AppStorage("EchoMemo.readAloud") private var readAloud = true
+    @State private var showModel = false
+    @State private var insights = MemoryInsights()
+    @ObservedObject private var ai = LLMSettings.shared
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var largeType: Bool { typeSize >= .xxLarge }
     @State private var lastInput = ""
 
     private var busy: Bool { voice.phase != .idle }
@@ -120,7 +130,13 @@ private struct HomeView: View {
         .background(Color.paper.ignoresSafeArea())
         .sheet(isPresented: $showManager) { ManagerView() }
         .sheet(isPresented: $showHelp) { HelpView() }
-        .sheet(isPresented: $showConversation) { ConversationView(readAloud: readAloud) }
+        .task(id: book.entries) { insights = (try? book.insights()) ?? MemoryInsights() }
+        .sheet(item: $conversation) { entry in ConversationView(readAloud: readAloud, voiceFirst: entry == .voice) }
+        .sheet(isPresented: $showModel) {
+            NavigationStack {
+                AISettingsView().toolbar { Button("完成") { showModel = false } }
+            }
+        }
         .sheet(item: $historyItem) { original in
             RevisionView(item: original) { text in
                 savedID = try book.update(original, to: text).id
@@ -167,104 +183,131 @@ private struct HomeView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "waveform").foregroundStyle(Color.pine).font(.title2.bold())
-            Text("随声记").font(.title.bold())
-            Spacer()
-            if voice.speaking && answer == nil {
-                Button { voice.stopSpeaking() } label: {
-                    Image(systemName: "stop.circle").font(.title2).frame(width: 44, height: 44)
-                }.accessibilityLabel("停止朗读")
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("随声记").font(.system(.largeTitle, design: .rounded, weight: .bold))
+                Text(Date(), format: .dateTime.month().day().weekday(.wide))
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
+            Spacer(minLength: 4)
             Button {
-                readAloud.toggle()
-                if !readAloud { voice.stopSpeaking() }
+                if voice.speaking { voice.stopSpeaking() }
+                else { readAloud.toggle() }
             } label: {
-                Image(systemName: readAloud ? "speaker.wave.2" : "speaker.slash")
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(readAloud ? "关闭自动朗读" : "开启自动朗读")
+                Image(systemName: voice.speaking ? "stop.fill" : readAloud ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .frame(width: 44, height: 44).background(Color.card, in: Circle())
+            }.accessibilityLabel(voice.speaking ? "停止朗读" : readAloud ? "关闭自动朗读" : "开启自动朗读")
             Button { showHelp = true } label: {
-                Image(systemName: "questionmark.circle").font(.title2).frame(width: 44, height: 44)
+                Image(systemName: "questionmark.circle").font(.title3)
+                    .frame(width: 44, height: 44).background(Color.card, in: Circle())
+            }.accessibilityLabel("使用帮助和备份").disabled(busy)
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func openConversation(voiceFirst: Bool) {
+        reset()
+        conversation = voiceFirst ? .voice : .typing
+    }
+
+    private var conversationCard: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack {
+                Text("连续对话").font(.title2.bold())
+                Spacer()
+                Button { reset(); showModel = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: ai.enabled ? "sparkles" : "iphone")
+                        Text(ai.mode.rawValue)
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                    .font(.subheadline.weight(.medium)).padding(.horizontal, 11).padding(.vertical, 7)
+                    .background(.white.opacity(0.14), in: Capsule()).frame(minHeight: 44)
+                }.accessibilityLabel("模型设置，当前\(ai.mode.rawValue)")
             }
-            .accessibilityLabel("使用帮助和隐私")
-            .disabled(busy)
+            Text("记一件事，或问问以前的记录")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.92)).padding(.top, -17)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { conversationButtons }
+                VStack(alignment: .leading, spacing: 8) { conversationButtons }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 20)
+        .background {
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.02, green: 0.23, blue: 0.24), Color(red: 0.025, green: 0.43, blue: 0.37)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                RibbonArtwork()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: .pine.opacity(0.12), radius: 10, y: 5)
+    }
+
+    @ViewBuilder private var conversationButtons: some View {
+        Button { openConversation(voiceFirst: true) } label: {
+            Label("开始说话", systemImage: "waveform").font(.headline)
+                .foregroundStyle(Color(red: 0.015, green: 0.27, blue: 0.25))
+                .padding(.horizontal, 18).frame(minHeight: 48).background(.white, in: Capsule())
+        }
+        Button { openConversation(voiceFirst: false) } label: {
+            Label("打字", systemImage: "keyboard").font(.body.weight(.medium))
+                .padding(.horizontal, 14).frame(minHeight: 48)
+                .background(.black.opacity(0.13), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.35)))
         }
     }
 
-    private var recorder: some View {
-        VStack(spacing: 18) {
-            Button {
-                reset()
-                showConversation = true
-            } label: {
-                Label("连续对话", systemImage: "bubble.left.and.bubble.right.fill")
-                    .font(.headline).frame(maxWidth: .infinity, minHeight: 36)
-            }.buttonStyle(.borderedProminent).disabled(busy)
-            HStack(spacing: 0) {
-                ForEach(Mode.allCases) { option in
-                    Button {
-                        if mode != option {
-                            reset()
-                            mode = option
-                        }
-                    } label: {
-                        Label(option.rawValue, systemImage: option.symbol)
-                            .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
-                            .foregroundStyle(mode == option ? Color.white : .secondary)
-                            .background(mode == option ? Color(red: 0.03, green: 0.37, blue: 0.33) : .clear, in: Capsule())
-                    }
-                    .accessibilityAddTraits(mode == option ? .isSelected : [])
+    @ViewBuilder private var recorder: some View {
+        if busy {
+            VStack(spacing: 14) {
+                Text(prompt).font(.headline)
+                if !voice.transcript.isEmpty { Text(voice.transcript).textSelection(.enabled) }
+                ZStack {
+                    WaveDecoration(listening: voice.phase == .listening)
+                    Button(action: microphone) {
+                        Image(systemName: "stop.fill").font(.title2).foregroundStyle(.white)
+                            .frame(width: 68, height: 68).background(.red, in: Circle())
+                    }.accessibilityLabel("结束并提交").disabled(voice.phase != .listening)
                 }
+                Button("取消录音") { voice.cancel() }.frame(minHeight: 44)
+            }.padding().frame(maxWidth: .infinity).background(Color.card, in: RoundedRectangle(cornerRadius: 24))
+        } else {
+            conversationCard
+            let layout = largeType ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                ForEach(Mode.allCases) { option in quickAction(option) }
             }
-            .disabled(busy)
-            .padding(4).background(Color.pine.opacity(0.08), in: Capsule())
-
-            Text(prompt).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if busy && !voice.transcript.isEmpty {
-                Text(voice.transcript).multilineTextAlignment(.center).textSelection(.enabled)
-            } else if !busy {
-                Text("比如「\(mode.example)」").font(.subheadline).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).padding(.top, -9)
-            }
-            ZStack {
-                WaveDecoration(listening: voice.phase == .listening)
-                Button(action: microphone) {
-                    ZStack {
-                        Circle().fill(LinearGradient(colors: voice.phase == .listening
-                            ? [.orange, .red] : [Color(red: 0.11, green: 0.63, blue: 0.52), Color(red: 0.02, green: 0.34, blue: 0.32)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing))
-                        if voice.phase == .requesting || voice.phase == .finishing {
-                            ProgressView().tint(.white)
-                        } else {
-                            Image(systemName: busy ? "stop.fill" : "mic.fill")
-                                .font(.system(size: 36, weight: .medium)).foregroundStyle(.white)
-                        }
-                    }
-                    .frame(width: 92, height: 92)
-                    .shadow(color: Color.pine.opacity(0.2), radius: 10, y: 5)
-                    .padding(10).background(Color.pine.opacity(0.08), in: Circle())
-                }
-                .disabled(voice.phase == .requesting || voice.phase == .finishing)
-                .accessibilityLabel(busy ? "结束并提交" : "语音\(mode.rawValue)")
-            }
-            if busy {
-                Button("取消录音") { voice.cancel() }.frame(minHeight: 40)
-            } else {
-                Button {
-                    let text = voice.transcript.isEmpty ? lastInput : voice.transcript
-                    voice.stopSpeaking()
-                    voice.cancel()
-                    draft = Draft(mode: mode, original: nil, text: text)
-                } label: {
-                    Label(voice.transcript.isEmpty && lastInput.isEmpty ? "键盘输入" : "确认文字", systemImage: "keyboard")
-                        .font(.subheadline.weight(.medium)).frame(minHeight: 40)
-                }
+            if !lastInput.isEmpty {
+                Button("核对上次输入") { draft = Draft(mode: mode, original: nil, text: lastInput) }
             }
         }
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 28))
+    }
+
+    private func quickAction(_ option: Mode) -> some View {
+        let accent = option == .remember ? Color.pine : Color.indigo
+        return HStack(spacing: 0) {
+            Button {
+                mode = option
+                microphone()
+            } label: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Image(systemName: option == .remember ? "bookmark.fill" : "magnifyingglass")
+                        .font(.headline).foregroundStyle(accent).frame(width: 34, height: 34)
+                        .background(accent.opacity(0.1), in: Circle())
+                    Text(option.rawValue).font(.headline).foregroundStyle(.primary)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }.accessibilityLabel("语音\(option.rawValue)")
+            Button {
+                reset()
+                mode = option
+                draft = Draft(mode: option, original: nil, text: "")
+            } label: {
+                Image(systemName: "keyboard").font(.body).foregroundStyle(.secondary).frame(width: 44, height: 44)
+            }.accessibilityLabel("键盘\(option.rawValue)")
+        }
+        .buttonStyle(.plain).padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 14)
+        .background(Color.card, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
     }
 
     private var prompt: String {
@@ -310,8 +353,8 @@ private struct HomeView: View {
                 Text("没有找到相关记录").font(.headline)
                 Text("换个说法试试，或只说关键词，比如“护照”。").foregroundStyle(.secondary)
             } else {
-                Label("也可以用 Siri", systemImage: "sparkles").foregroundStyle(Color.pine).font(.headline)
-                Text("试试“用随声记记一下”或“问问随声记”，等 Siri 追问再说内容。点右上角的问号可查看快捷指令。")
+                Label("从第一条记忆开始", systemImage: "leaf.fill").foregroundStyle(Color.pine).font(.headline)
+                Text("点“开始说话”，试试说“护照在书房抽屉里”。确认保存后，再问“护照在哪儿”。")
                     .foregroundStyle(.secondary)
             }
         }
@@ -321,9 +364,15 @@ private struct HomeView: View {
 
     private func memoryRow(_ item: Memory) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
+                if let title = insights.categories[item.id] {
+                    MemoryBadge(title: title)
+                }
+                if insights.conflicts.contains(item.id) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("待核对")
+                }
                 if savedID == item.id {
-                    Label("已保存", systemImage: "checkmark.circle.fill").foregroundStyle(Color.pine)
+                    Image(systemName: "checkmark.circle.fill").accessibilityLabel("已保存").foregroundStyle(Color.pine)
                 }
                 Text((item.edited == nil ? "" : "已更新 · ") + item.timestamp).foregroundStyle(.secondary)
                 Spacer()
@@ -548,15 +597,15 @@ private struct HelpView: View {
                     Text("查到一条记录后，可说“把这条改成”加完整新内容，或说“撤销修改”。点记录的“…”可查看和恢复最近 10 个历史版本。删除记录也会删除它的历史。")
                 }
                 Section("语音记事") {
-                    Text("点“连续对话”再点“开始语音对话”。先说“记一下，厨房有两袋泡面”，等回答后问“还有什么吃的”。说“删除刚才那条”，核对原文后说“确认删除”或“取消”。对话期间会继续听下一句，说“结束对话”即可停止。")
-                    Text("选“记一件事”，点麦克风说一句话。停顿约两秒半或点停止后会自动保存。每次最多录入 55 秒。")
+                    Text("在连续对话区点“开始说话”。先说“记一下，厨房有两袋泡面”，等回答后问“还有什么吃的”。说“删除刚才那条”，核对原文后说“确认删除”或“取消”。对话期间会继续听下一句，说“结束对话”即可停止。")
+                    Text("点“记一件事”，说一句话。停顿约两秒半或点停止后会自动保存。每次最多录入 55 秒。")
                     Text("点记录右上角的“…”可以修改识别错误、朗读或删除。")
                 }
                 Section("查找和朗读") {
                     Text("选“问一问”，说出人名、物品或时间，例如“妈妈的生日是几号”。也可以直接问“生日”。")
                     Text("记下“移动电源在背包里”后，可以问“我的充电宝搁哪儿了”。同义词和不同词序也能查，最多朗读前三条。记录中的“明天”按记录当天计算。")
                     Text("记下“厨房有两袋泡面”，可以问“厨房还有什么吃的”。也可以问“冰箱里有哪些水果”。回答会引用原记录，请留意记录时间。")
-                    Text("首页扬声器按钮控制本次使用时的自动朗读。")
+                    Text("首页扬声器按钮可切换自动朗读，应用会记住你的选择。")
                 }
                 Section("本机语义搜索") {
                     switch status {
@@ -589,5 +638,42 @@ private struct HelpView: View {
             .task { status = await SemanticSearch.shared.status() }
             .toolbar { Button("完成") { dismiss() } }
         }
+    }
+}
+
+
+struct MemoryBadge: View {
+    let title: String
+    private var style: (String, Color) {
+        switch title {
+        case "库存": return ("shippingbox.fill", .pine)
+        case "物品位置": return ("mappin.and.ellipse", .indigo)
+        case "人物": return ("person.fill", .purple)
+        case "日程": return ("calendar", .blue)
+        case "购物清单": return ("cart.fill", .pink)
+        default: return ("note.text", .secondary)
+        }
+    }
+    var body: some View {
+        Label(title, systemImage: style.0).font(.caption.weight(.semibold))
+            .foregroundStyle(style.1).padding(.horizontal, 9).padding(.vertical, 5)
+            .background(style.1.opacity(0.1), in: Capsule())
+    }
+}
+
+private struct RibbonArtwork: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            for i in 0..<25 {
+                let t = CGFloat(i) / 24
+                var path = Path()
+                path.move(to: CGPoint(x: w * 0.12, y: h * (1.3 - t * 0.25)))
+                path.addCurve(to: CGPoint(x: w * 1.1, y: h * (0.48 + t * 0.55)),
+                              control1: CGPoint(x: w * (0.56 + 0.3 * t), y: h * 1.18),
+                              control2: CGPoint(x: w * 0.8, y: h * (0.03 + 0.86 * t)))
+                context.stroke(path, with: .color(Color.mint.opacity(0.34)), lineWidth: 1)
+            }
+        }.accessibilityHidden(true).allowsHitTesting(false)
     }
 }
